@@ -381,7 +381,7 @@ API documentation is available via Swagger UI. After starting the backend servic
 
 ## 🎼 Run the Whole Project With [Docker Compose](https://docs.docker.com/compose/)
 
-  Optional: copy `.env.example` to `.env` (and `LLM/.env.example` to `LLM/.env` for running the LLM service outside Docker). `.env` files are git-ignored; never commit real keys.
+  Optional: copy `.env.example` to `.env` for Compose. For the LLM service outside Docker, export the values from `LLM/.env.example` into the process environment before starting Python and adjust `QDRANT_HOST` for your host; `main.py` does not load `.env` automatically. `.env` files are git-ignored; never commit real keys.
 
   1. Start the Docker Compose Process:
   

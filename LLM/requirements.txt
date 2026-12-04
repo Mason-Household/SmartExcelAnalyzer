@@ -5,7 +5,7 @@ numpy==1.23.0
 pandas==1.5.3
 six==1.16.0
 qdrant-client==1.12.1
-pydantic==1.10.8
+pydantic==2.14.4
 fastapi==0.77.1
 uvicorn==0.32.0
 prometheus-fastapi-instrumentator==5.9.0

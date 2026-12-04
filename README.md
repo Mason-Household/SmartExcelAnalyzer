@@ -41,7 +41,6 @@
       - [macOS](#llm-setup-🍎-macos)
       - [Linux](#llm-setup-🐧-linux)
     - [Run the whole project with docker compose](#run-the-whole-project-with-docker-compose)
-    - [Run the whole project with docker swarm](#run-the-whole-project-with-docker-swarm)
   - [Docker](#-docker)
   - [Testing](#-testing)
   - [Contact](#-contact)
@@ -382,6 +381,8 @@ API documentation is available via Swagger UI. After starting the backend servic
 
 ## 🎼 Run the Whole Project With [Docker Compose](https://docs.docker.com/compose/)
 
+  Optional: copy `.env.example` to `.env` (and `LLM/.env.example` to `LLM/.env` for running the LLM service outside Docker). `.env` files are git-ignored; never commit real keys.
+
   1. Start the Docker Compose Process:
   
       ```powershell
@@ -398,47 +399,12 @@ API documentation is available via Swagger UI. After starting the backend servic
       docker compose up --scale llm-service=3 -d
       ```
   
-  3. Access the frontend application at <http://localhost:3000>
+  3. Access the frontend application at <http://localhost:81>. Swagger is at <http://localhost:81/swagger> (local compose runs the backend in Development; Swagger is off in other environments).
 
   4. Tear down the docker compose network with command:
 
       ```powershell
       docker compose down -v
-      ```
-
-## 🐝 Run the Whole Project With [Docker Swarm](https://docs.docker.com/engine/swarm/)
-
-Another way to run the whole project is by using Docker Swarm. This is a docker service that more closely mimics a cloud environment.
-Follow these steps:
-
-  1. **Deploy the stack**:
-
-      ```powershell
-      cd SmartExcelAnalyzer
-      ```
-
-      ```powershell
-      docker swarm init
-      ```
-
-      ```powershell
-      docker stack deploy -c docker-stack.yml smart-excel-analyzer
-      ```
-
-  2. **Check the status of the services**:
-
-      ```powershell
-      docker stack services smart-excel-analyzer
-      ```
-
-  3. **Access the frontend application** at [http://localhost:3000](http://localhost:3000).
-
-  4. **Access the backend API directly** at [http://localhost:5000/swagger](http://localhost:5000/swagger).
-
-  5. **Tear down the stack**:
-
-      ```powershell
-      docker stack rm smart-excel-analyzer
       ```
 
 </details>

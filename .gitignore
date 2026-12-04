@@ -139,3 +139,12 @@ __azurite_db*__.json
 
 *.buildinfo
 */.vs
+# Never commit local environment files; copy the .env.example files instead
+**/.env
+!**/.env.example
+
+# Test and build output
+**/TestResults/
+coverage.cobertura.xml
+Frontend/coverage/
+*.tsbuildinfo

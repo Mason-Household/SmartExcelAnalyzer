@@ -79,24 +79,38 @@ public static class ProgramExtensions
 
     public static WebApplicationBuilder ConfigureApiAccess(this WebApplicationBuilder builder)
     {
+        var isDevelopment = builder.Environment.IsDevelopment();
+        var allowedOrigins = GetAllowedOrigins(builder.Configuration);
         builder.Services.AddSignalR(options => {
-            options.EnableDetailedErrors = true;
+            options.EnableDetailedErrors = isDevelopment;
         });
         builder.Services.AddHealthChecks();
         builder.Services.AddControllers(options => options.AddCommonResponseTypes());
         builder.Services.AddCors(options =>
         {
-            options.AddPolicy("CorsPolicy", builder =>
+            options.AddPolicy(ConfigurationConstants.CorsPolicyName, policy =>
             {
-                builder
+                policy
+                    .WithOrigins(allowedOrigins)
                     .AllowAnyMethod()
                     .AllowAnyHeader()
-                    .SetIsOriginAllowed(_ => true)
                     .AllowCredentials();
             });
         });
 
         return builder;
+    }
+
+    /// <summary>
+    /// Origins allowed to call the API from a browser, read from Cors:AllowedOrigins.
+    /// Falls back to the local development origins when nothing is configured.
+    /// </summary>
+    public static string[] GetAllowedOrigins(IConfiguration configuration)
+    {
+        var configured = configuration
+            .GetSection(ConfigurationConstants.CorsAllowedOriginsSection)
+            .Get<string[]>();
+        return configured is { Length: > 0 } ? configured : ConfigurationConstants.DefaultAllowedOrigins;
     }
 
     public static WebApplicationBuilder ConfigureDatabase(this WebApplicationBuilder builder)
@@ -246,32 +260,31 @@ public static class ProgramExtensions
 
     public static WebApplication ConfigureMiddleware(this WebApplication app)
     {
-        app.UseSwagger()
-        .UseSwaggerUI(options => 
+        var isDevelopment = app.Environment.IsDevelopment();
+        if (isDevelopment)
         {
-            //options.SwaggerEndpoint("./swagger/v1/swagger.json", ConfigurationConstants.SwaggerConfig.Version);
-            options.RoutePrefix = "swagger";
-        });
-
-        if (app.Environment.IsDevelopment())
-        {
+            app.UseSwagger()
+            .UseSwaggerUI(options => 
+            {
+                options.RoutePrefix = "swagger";
+            });
             app.UseDeveloperExceptionPage();
         }
-        app.UseCors("CorsPolicy");
+        app.UseCors(ConfigurationConstants.CorsPolicyName);
 
         // Then routing
         app.UseRouting();
         app.UseMiddleware<ExceptionMiddleware>();
         // Configure WebSockets with proper options
-        app.UseWebSockets(new WebSocketOptions
-        {
-            KeepAliveInterval = TimeSpan.FromSeconds(30),
-            AllowedOrigins = { "http://localhost:3000", "http://localhost:81" }
-        });
+        var webSocketOptions = new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) };
+        foreach (var origin in GetAllowedOrigins(app.Configuration))
+            webSocketOptions.AllowedOrigins.Add(origin);
+        app.UseWebSockets(webSocketOptions);
         
+        // Request headers will carry sign-in tokens, so only log them in development.
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/progressHub"))
+            if (isDevelopment && context.Request.Path.StartsWithSegments("/progressHub"))
             {
                 var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
                 logger.LogInformation("SignalR request received: {Path} {Method} {QueryString}",
@@ -307,7 +320,14 @@ public static class ProgramExtensions
     public static class ConfigurationConstants
     {
         public const string LoggingSection = "Logging";
-        public const string AppCorsPolicy = "AllowAll";
+        public const string CorsPolicyName = "CorsPolicy";
+        public const string CorsAllowedOriginsSection = "Cors:AllowedOrigins";
+        public static readonly string[] DefaultAllowedOrigins = [
+            "http://localhost",
+            "http://localhost:81",
+            "http://localhost:3000",
+            "http://localhost:5173"
+        ];
         public const string HealthCheckEndpoint = "/health";
         public const string DefaultClientName = "DefaultClient";
         public const string AppSettingsJson = "appsettings.json";

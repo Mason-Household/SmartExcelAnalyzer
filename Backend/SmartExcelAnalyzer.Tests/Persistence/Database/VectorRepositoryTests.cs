@@ -245,11 +245,11 @@ public class VectorRepoAddTests
         _databaseMock.Setup(c => c.StoreVectorsAsync(It.IsAny<ConcurrentBag<ConcurrentDictionary<string, object>>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(documentId);
 
-        var progressReports = new List<(double, double)>();
-        var progress = new Progress<(double, double)>(progressReports.Add);
+        var progress = new SynchronousProgress<(double, double)>();
 
         await Sut.SaveDocumentAsync(data, progress);
 
+        var progressReports = progress.Reports;
         progressReports.Should().NotBeEmpty();
         progressReports.Should().Contain((1, 1));
         _loggerMock.VerifyLog(LogLevel.Information, "Starting to save document");

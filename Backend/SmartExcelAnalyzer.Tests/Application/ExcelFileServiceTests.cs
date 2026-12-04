@@ -1,3 +1,4 @@
+using SmartExcelAnalyzer.Tests.TestUtilities;
 using Moq;
 using System.Data;
 using System.Text;
@@ -102,10 +103,11 @@ public class ExcelFileServiceTests
         var excelData = CreateTestExcelData();
         SetupMockFileStream(excelData);
 
-        var progressReports = new List<(double, double)>();
-        var progress = new Progress<(double, double)>(report => progressReports.Add(report));
+        var progress = new SynchronousProgress<(double, double)>();
 
         await Sut.PrepareExcelFileForLLMAsync(_mockFile.Object, progress);
+
+        var progressReports = progress.Reports;
 
         progressReports.Should().NotBeEmpty();
         progressReports.First().Item1.Should().Be(0); // Starts at 0

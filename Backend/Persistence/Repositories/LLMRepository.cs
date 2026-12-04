@@ -137,25 +137,15 @@ public class LLMLoadBalancer(IOptions<LLMServiceOptions> options) : ILLMServiceL
     #region Private Fields
     private int _currentIndex = 0;
     private readonly object _lock = new();
-    private readonly string _serviceUrl = options.Value.LLM_SERVICE_URL;
     private readonly List<string> _serviceUrls = options.Value.LLM_SERVICE_URLS;
-    private readonly bool _weAreInSwarmMode = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOCKER_SWARM_TASK_ID"));
     #endregion
 
     public string GetServiceUrl()
     {
-        // If we are in swarm mode, it handles load balancing for us
-        if (_weAreInSwarmMode)
+        lock (_lock)
         {
-            return _serviceUrl;
-        }
-        else
-        {
-            lock (_lock)
-            {
-                if (_currentIndex >= _serviceUrls.Count) _currentIndex = 0;
-                return _serviceUrls[_currentIndex++];
-            }
+            if (_currentIndex >= _serviceUrls.Count) _currentIndex = 0;
+            return _serviceUrls[_currentIndex++];
         }
     }
 }

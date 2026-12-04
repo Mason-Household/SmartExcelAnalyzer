@@ -238,29 +238,17 @@ public class VectorRepository(
     {
         try
         {
+            // Batches are cut sequentially: splitting a shared bag from parallel workers
+            // dropped rows and made the number of batches vary between runs.
             var processedRows = 0;
-            cancellationToken.ThrowIfCancellationRequested();
-            var batch = new ConcurrentBag<ConcurrentDictionary<string, object>>();
-            await Parallel.ForEachAsync(
-                rows, 
-                cancellationToken, 
-                async (row, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-                    batch.Add(row);
-                    Interlocked.Increment(ref processedRows);
-                    progress?.Report((processedRows / (double)totalRows, 0));
-                    if (batch.Count.Equals(_computeEmbeddingBatchSize))
-                    {
-                        var batchToWrite = new ConcurrentBag<ConcurrentDictionary<string, object>>(batch);
-                        batch.Clear();
-                        await writer.WriteAsync(batchToWrite, cancellationToken);
-                    }
-                    await Task.Yield();
-                }
-            );
-
-            if (!batch.IsEmpty) await writer.WriteAsync(batch, cancellationToken);
+            var batchSize = Math.Max(1, _computeEmbeddingBatchSize);
+            foreach (var chunk in rows.Chunk(batchSize))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                processedRows += chunk.Length;
+                progress?.Report((processedRows / (double)totalRows, 0));
+                await writer.WriteAsync(chunk, cancellationToken);
+            }
         }
         finally
         {
@@ -334,6 +322,7 @@ public class VectorRepository(
                     documentId!, 
                     cancellationToken
                 );
+                processedRows += message.Batch.Count();
             }
         }
         finally

@@ -1,6 +1,8 @@
 name: Smart Excel Analyzer
 
 x-backend-env: &backend-env
+  # Local compose runs in Development: Swagger and detailed errors are on.
+  ASPNETCORE_ENVIRONMENT: Development
   ASPNETCORE_URLS: http://+:5001
   ASPNETCORE_HTTP_PORTS: 5001
   ASPNETCORE_HTTPS_PORTS: ""
@@ -32,13 +34,11 @@ services:
     image: traefik:v2.9
     container_name: traefik
     command:
-      - "--api.insecure=true"
       - "--providers.docker=true"
       - "--providers.docker.exposedbydefault=false"
       - "--entrypoints.web.address=:81"
     ports:
       - "81:81"
-      - "8080:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
@@ -67,11 +67,8 @@ services:
     networks:
       - smart-excel-network
     labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.llm-service.rule=PathPrefix(`/llm-service`)"
-      - "traefik.http.routers.llm-service.entrypoints=web"
-      - "traefik.http.routers.llm-service.priority=90"
-      - "traefik.http.services.llm-service.loadbalancer.server.port=8000"
+      # Internal only: the backend calls this service over the Docker network.
+      - "traefik.enable=false"
 
   backend:
     image: fivemowner/smart-excel-analyzer-backend:latest
@@ -91,12 +88,6 @@ services:
       - "traefik.http.routers.backend.entrypoints=web"
       - "traefik.http.routers.backend.priority=100"
       - "traefik.http.services.backend.loadbalancer.server.port=5001"
-      - "traefik.http.middlewares.cors.headers.accesscontrolallowmethods=GET,POST,PUT,DELETE,OPTIONS"
-      - "traefik.http.middlewares.cors.headers.accesscontrolalloworiginlist=*"
-      - "traefik.http.middlewares.cors.headers.accesscontrolallowheaders=*"
-      - "traefik.http.middlewares.cors.headers.accesscontrolallowcredentials=true"
-      - "traefik.http.middlewares.cors.headers.accesscontrolmaxage=100"
-      - "traefik.http.routers.backend.middlewares=cors@docker"
 
   frontend:
     image: fivemowner/smart-excel-analyzer-frontend:latest

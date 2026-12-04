@@ -1,4 +1,5 @@
 using API.Extensions;
+using Microsoft.Extensions.Configuration;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Logging;
@@ -52,5 +53,31 @@ public class ConfigurationExtensionsTests
         var serviceProvider = builder.Services.BuildServiceProvider();
         var corsService = serviceProvider.GetService<ICorsService>();
         corsService.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void GetAllowedOrigins_WithNoConfiguration_ReturnsLocalDefaults()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+
+        var origins = ProgramExtensions.GetAllowedOrigins(configuration);
+
+        origins.Should().BeEquivalentTo(ProgramExtensions.ConfigurationConstants.DefaultAllowedOrigins);
+        origins.Should().NotContain("*");
+    }
+
+    [Fact]
+    public void GetAllowedOrigins_WithConfiguredOrigins_ReturnsOnlyThose()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Cors:AllowedOrigins:0"] = "https://app.example.com"
+            })
+            .Build();
+
+        var origins = ProgramExtensions.GetAllowedOrigins(configuration);
+
+        origins.Should().Equal("https://app.example.com");
     }
 }

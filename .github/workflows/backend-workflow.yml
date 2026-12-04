@@ -39,7 +39,7 @@ jobs:
         password: ${{ secrets.DOCKERHUB_TOKEN }}
         
     - name: Build and Push to DockerHub Registry
-      uses: docker/build-push-action@v4
+      uses: docker/build-push-action@v7
       with:
         context: ./Backend
         file: ./Backend/backend.Dockerfile

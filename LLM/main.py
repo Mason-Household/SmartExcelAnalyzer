@@ -15,6 +15,14 @@ from transformers import AutoTokenizer, AutoModel
 from urllib3.exceptions import InsecureRequestWarning
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from answering import (
+    ANSWER_MODEL,
+    answer_with_ollama,
+    approximate_tokens,
+    ollama_enabled,
+    prompt_token_budget,
+    rows_for_question,
+)
 from analytics import (
     answer_with_pandas,
     find_matching_rows,
@@ -80,7 +88,11 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
 embedding_model = AutoModel.from_pretrained(EMBEDDING_MODEL)
-model = pipeline("text2text-generation", model=TEXT_GENERATION_MODEL)
+# With ANSWER_MODEL set, answers come from Ollama and flan-t5 is never downloaded.
+model = None if ollama_enabled() else pipeline("text2text-generation", model=TEXT_GENERATION_MODEL)
+logging.getLogger(__name__).info(
+    "Answering with %s", f"Ollama model {ANSWER_MODEL}" if ollama_enabled() else TEXT_GENERATION_MODEL
+)
 
 # Use http:// explicitly if QDRANT_USE_HTTPS is False
 qdrant_url = f"{'https' if QDRANT_USE_HTTPS else 'http'}://{QDRANT_HOST}:{QDRANT_PORT}"
@@ -93,7 +105,7 @@ Instrumentator().instrument(app).expose(app)
 async def health():
     # Models are loaded once at startup; re-loading them here would make every
     # health check take minutes.
-    if tokenizer is None or embedding_model is None or model is None:
+    if tokenizer is None or embedding_model is None or (model is None and not ollama_enabled()):
         raise HTTPException(status_code=500, detail="Models failed to load at startup")
     return {"status": "ok"}
 
@@ -101,7 +113,7 @@ def format_row(index: int, row: dict, columns: Optional[List[str]] = None) -> st
     keys = [c for c in columns if c in row] if columns else list(row.keys())
     fields = " | ".join(
         f"{key}: {row[key]}" for key in keys
-        if key != "embedding" and str(row.get(key, "")).strip()
+        if key != "embedding" and row.get(key) is not None and str(row.get(key)).strip()
     )
     return f"Row {index}: {fields}"
 
@@ -208,19 +220,33 @@ async def process_query(query: Query) -> QueryResponse:
                 columns=list(frame.columns)
             )
 
-        prompt = build_prompt(
-            query.question,
-            relevant_rows,
-            list(frame.columns),
-            count_tokens=count_model_tokens,
-            max_tokens=model_max_tokens(),
-        )
-        result = model(
-            prompt,
-            max_new_tokens=200,
-            do_sample=False,
-            truncation=True,
-        )[0]["generated_text"].strip()
+        if ollama_enabled():
+            prompt_rows = rows_for_question(
+                json.loads(frame.to_json(orient="records", date_format="iso")),
+                relevant_rows,
+            )
+            prompt = build_prompt(
+                query.question,
+                prompt_rows,
+                list(frame.columns),
+                count_tokens=approximate_tokens,
+                max_tokens=prompt_token_budget(),
+            )
+            result = answer_with_ollama(prompt)
+        else:
+            prompt = build_prompt(
+                query.question,
+                relevant_rows,
+                list(frame.columns),
+                count_tokens=count_model_tokens,
+                max_tokens=model_max_tokens(),
+            )
+            result = model(
+                prompt,
+                max_new_tokens=200,
+                do_sample=False,
+                truncation=True,
+            )[0]["generated_text"].strip()
         return QueryResponse(
             answer=result,
             question=query.question,

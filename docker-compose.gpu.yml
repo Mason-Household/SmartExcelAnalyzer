@@ -1,0 +1,13 @@
+# Runs the answer model on an NVIDIA GPU. Use it together with the other files:
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.gpu.yml up --build -d
+# Needs the NVIDIA driver (Windows: Docker Desktop with the WSL 2 backend;
+# Linux: the NVIDIA Container Toolkit).
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

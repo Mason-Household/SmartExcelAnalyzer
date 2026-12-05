@@ -31,8 +31,12 @@ x-llm-env: &llm-env
   QDRANT_API_KEY: local-1234567890abcdef
   QDRANT_USE_HTTPS: "false"
   EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
-  # ~3GB and CPU-only. Drop to google/flan-t5-base if memory is tight.
+  # ~3GB and CPU-only. Only used when ANSWER_MODEL is empty.
   TEXT_GENERATION_MODEL: google/flan-t5-large
+  # Chat model that answers questions, served by the ollama container. Set
+  # ANSWER_MODEL in .env to change it, or to an empty value to use flan-t5.
+  ANSWER_MODEL: ${ANSWER_MODEL-gemma4:12b}
+  OLLAMA_URL: http://ollama:11434
 
 services:
   # Local stand-in for Amazon Cognito: a sign-in page that accepts any username.
@@ -72,6 +76,39 @@ services:
     networks:
       - smart-excel-network
 
+  # Runs the answer model. For an NVIDIA GPU, add docker-compose.gpu.yml (see README).
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - smart-excel-network
+    labels:
+      - "traefik.enable=false"
+
+  # Downloads ANSWER_MODEL into the ollama volume once, then exits.
+  # The first download is several GB; later starts finish in seconds.
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: ollama-pull
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      ANSWER_MODEL: ${ANSWER_MODEL-gemma4:12b}
+    entrypoint: ["/bin/sh", "-c", "if [ -n \"$$ANSWER_MODEL\" ]; then ollama pull \"$$ANSWER_MODEL\"; else echo 'ANSWER_MODEL is empty: answers use flan-t5'; fi"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    networks:
+      - smart-excel-network
+    labels:
+      - "traefik.enable=false"
+
   llm-service:
     image: fivemowner/smart-excel-analyzer-llm:latest
     container_name: llm-service
@@ -88,7 +125,10 @@ services:
       retries: 6
       start_period: 15m
     depends_on:
-      - qdrant
+      qdrant:
+        condition: service_started
+      ollama-pull:
+        condition: service_completed_successfully
     networks:
       - smart-excel-network
     labels:
@@ -148,4 +188,5 @@ networks:
 
 volumes:
   model_cache:
+  ollama_models:
   qdrant_data:

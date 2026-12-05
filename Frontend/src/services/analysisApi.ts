@@ -63,9 +63,11 @@ export const submitQuery = async (
   query: string, 
   documentId: string
 ): Promise<SubmitQueryResponse> => {
+  // The first question after a start loads the answer model onto the GPU,
+  // which can take longer than the default 30 seconds.
   const response = await axiosInstance.post<SubmitQueryResponse>('/analysis/query', {
     query,
     documentId,
-  });
+  }, { timeout: 300000 });
   return response.data;
 };

@@ -41,6 +41,7 @@
       - [macOS](#llm-setup-🍎-macos)
       - [Linux](#llm-setup-🐧-linux)
     - [Run the whole project with docker compose](#run-the-whole-project-with-docker-compose)
+  - [Answer model (Ollama)](#-answer-model-ollama)
   - [Sign-in (Amazon Cognito)](#-sign-in-amazon-cognito)
   - [Docker](#-docker)
   - [Testing](#-testing)
@@ -121,6 +122,7 @@ This project aims to transform the way users interact with spreadsheet data by p
 - **LLM Services**:
   - ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white) [PyTorch](https://pytorch.org/)
   - ![Hugging Face](https://img.shields.io/badge/Hugging_Face-FFDA4E?style=for-the-badge&logo=huggingface&logoColor=white) [Hugging Face Transformers](https://huggingface.co/docs/transformers/en/index)
+  - ![Ollama](https://img.shields.io/badge/Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white) [Ollama for the local answer model](https://ollama.com)
 
 - **Containerization**:
   - ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white) [Docker](https://app.docker.com/)
@@ -398,7 +400,13 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
       docker compose up --build -d
       ```
 
-      The first start downloads the AI models (several GB), so the backend waits until `llm-service` reports healthy. Check progress with `docker compose ps` or `docker logs llm-service`.
+      With an NVIDIA GPU, add the GPU file so answers run on the graphics card (see [Answer model](#-answer-model-ollama)):
+
+      ```powershell
+      docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.gpu.yml up --build -d
+      ```
+
+      The first start downloads the AI models (about 10 GB with the default answer model), so the backend waits until `llm-service` reports healthy. Check progress with `docker compose ps`, `docker logs -f ollama-pull` or `docker logs llm-service`.
 
   2. Scale up the llm-service:
 
@@ -411,10 +419,32 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
   4. Tear down the docker compose network with command:
 
       ```powershell
-      docker compose down -v
+      docker compose down
       ```
 
+      Add `-v` to also delete the stored data and downloaded models; the next start downloads the models again.
+
 </details>
+
+## 🧠 Answer model (Ollama)
+
+Counts, totals and other exact figures are computed with pandas. Every other question is answered by a chat model that [Ollama](https://ollama.com) runs in the `ollama` container. Sheets of up to 300 rows are sent to the model whole, so questions such as "which project is due first?" see every row; larger sheets send the rows most similar to the question.
+
+| Setting (in `.env`) | Default | What it does |
+| --- | --- | --- |
+| `ANSWER_MODEL` | `gemma4:12b` | Ollama model that writes answers. Downloaded once by `ollama-pull` into the `ollama_models` volume. Set it to an empty value (`ANSWER_MODEL=`) to use the old flan-t5 model instead. |
+
+Picking a model:
+
+| Model | Download | Good for |
+| --- | --- | --- |
+| `gemma4:12b` (default) | ~10 GB | 16 GB NVIDIA GPU (for example an RTX 4070 Ti Super) |
+| `gemma4:26b` | ~17 GB | 24 GB GPUs; stronger reasoning |
+| `gemma4:e4b` | small | No GPU. Runs on the CPU, slower |
+
+**Using an NVIDIA GPU.** Start compose with `docker-compose.gpu.yml` as shown in [Run the whole project](#-run-the-whole-project-with-docker-compose). On Windows this needs Docker Desktop with the WSL 2 backend and a current NVIDIA driver; on Linux, the NVIDIA Container Toolkit. Check that the GPU is in use with `docker exec ollama nvidia-smi` or `docker exec ollama ollama ps` (the PROCESSOR column should say GPU). Without the GPU file the model runs on the CPU, which works but is much slower.
+
+The first question after a start loads the model into memory, so it can take up to a minute; later questions are quick.
 
 ## 🔐 Sign-in (Amazon Cognito)
 

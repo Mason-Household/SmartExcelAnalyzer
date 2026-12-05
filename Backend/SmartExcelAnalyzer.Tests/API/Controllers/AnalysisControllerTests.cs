@@ -9,6 +9,7 @@ using Application.Commands;
 using Domain.Persistence.DTOs;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
+using System.Security.Claims;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace SmartExcelAnalyzer.Tests.API.Controllers;
@@ -18,7 +19,19 @@ public class AnalysisControllerTests
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IProgressHubWrapper> _hubWrapperMock = new();
     private readonly Mock<IMemoryCache> _cacheMock = new();
-    private AnalysisController Sut => new(_mediatorMock.Object, _hubWrapperMock.Object, _cacheMock.Object);
+    private AnalysisController Sut => CreateController(userId: "alice");
+
+    private AnalysisController CreateController(string? userId)
+    {
+        var claims = userId is null ? Array.Empty<Claim>() : [new Claim("sub", userId)];
+        return new(_mediatorMock.Object, _hubWrapperMock.Object, _cacheMock.Object)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) }
+            }
+        };
+    }
 
     public AnalysisControllerTests()
     {
@@ -58,5 +71,40 @@ public class AnalysisControllerTests
         var okResult = Assert.IsType<OkObjectResult>(result);
         var expectedObject = new { DocumentId = expectedResult };
         okResult.Value.Should().BeEquivalentTo(expectedObject);
+    }
+
+    [Fact]
+    public async Task UploadFile_PassesSignedInUserToUploadCommand()
+    {
+        var file = new FormFile(new MemoryStream(Encoding.UTF8.GetBytes("test file")), 0, 0, "file", "test.txt");
+        UploadFileCommand? sent = null;
+        _mediatorMock
+            .Setup(m => m.Send(It.IsAny<UploadFileCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<IRequest<string?>, CancellationToken>((command, _) => sent = (UploadFileCommand)command)
+            .ReturnsAsync("doc1");
+
+        await Sut.UploadFile(file);
+
+        sent.Should().NotBeNull();
+        sent!.UserId.Should().Be("alice");
+    }
+
+    [Fact]
+    public async Task UploadFile_WithoutSignedInUser_ReturnsUnauthorized()
+    {
+        var file = new FormFile(new MemoryStream(Encoding.UTF8.GetBytes("test file")), 0, 0, "file", "test.txt");
+
+        var result = await CreateController(userId: null).UploadFile(file);
+
+        result.Should().BeOfType<UnauthorizedResult>();
+        _mediatorMock.Verify(m => m.Send(It.IsAny<UploadFileCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FinalizeUpload_SendsProgressOnlyToSignedInUser()
+    {
+        await Sut.FinalizeUpload(new global::API.DTOs.FinalizeUploadRequest { UploadId = "upload1" });
+
+        _hubWrapperMock.Verify(h => h.SendProgress("alice", 100, 100, It.IsAny<CancellationToken>()), Times.Once);
     }
 }

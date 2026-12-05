@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics.CodeAnalysis;
@@ -5,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace Persistence.Hubs;
 
 #region Hub
+[Authorize]
 public class ProgressHub(ILogger<ProgressHub> _logger) : Hub
 {
     #region Signal R Methods
@@ -22,13 +24,13 @@ public class ProgressHub(ILogger<ProgressHub> _logger) : Hub
     public async Task SendProgress(double progress, double total, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(PROGRESS_UPDATE, progress, total);
-        await Clients.All.SendAsync(RECEIVE_PROGRESS, progress, total, cancellationToken: cancellationToken);
+        await Clients.Caller.SendAsync(RECEIVE_PROGRESS, progress, total, cancellationToken: cancellationToken);
     }
 
     public async Task SendError(string message)
     {
         _logger.LogError(PROGRESS_ERROR, message);
-        await Clients.All.SendAsync(RECEIVE_ERROR, message);
+        await Clients.Caller.SendAsync(RECEIVE_ERROR, message);
     }
     #endregion
 
@@ -37,14 +39,13 @@ public class ProgressHub(ILogger<ProgressHub> _logger) : Hub
     public override async Task OnConnectedAsync()
     {
         //_logger.LogInformation(CLIENT_CONNECTED, Context.ConnectionId);
-        await Clients.All.SendAsync("UserConnected", Context.ConnectionId);
+        await Clients.Caller.SendAsync("UserConnected", Context.ConnectionId);
         await base.OnConnectedAsync();
     }
     [ExcludeFromCodeCoverage]
     public override async Task OnDisconnectedAsync(Exception exception)
     {
         //_logger.LogInformation(CLIENT_DISCONNECTED, Context.ConnectionId);
-        await Clients.All.SendAsync("UserDisconnected", Context.ConnectionId);
         await base.OnDisconnectedAsync(exception);
     }
     #endregion
@@ -54,8 +55,8 @@ public class ProgressHub(ILogger<ProgressHub> _logger) : Hub
 #region Wrapper
 public interface IProgressHubWrapper
 {
-    Task SendError(string message);
-    Task SendProgress(double progress, double total, CancellationToken cancellationToken = default);
+    Task SendError(string userId, string message);
+    Task SendProgress(string userId, double progress, double total, CancellationToken cancellationToken = default);
 }
 
 [ExcludeFromCodeCoverage]
@@ -72,7 +73,7 @@ public class ProgressHubWrapper(
     private const string ProgressUpdateMessage = "Progress update: {Progress}/{Total}";
     #endregion
 
-    public async Task SendProgress(double progress, double total, CancellationToken cancellationToken = default) 
+    public async Task SendProgress(string userId, double progress, double total, CancellationToken cancellationToken = default) 
     {
         _logger.LogInformation(ProgressUpdateMessage, progress, total);
 
@@ -81,7 +82,7 @@ public class ProgressHubWrapper(
 
         await _hubContext
             .Clients
-            .All
+            .User(userId)
             .SendAsync(
                 ReceiveProgressMethod, 
                 progress, 
@@ -90,6 +91,6 @@ public class ProgressHubWrapper(
             );
     }
 
-    public async Task SendError(string message) => await _hubContext.Clients.All.SendAsync(ReceiveErrorMethod, message);
+    public async Task SendError(string userId, string message) => await _hubContext.Clients.User(userId).SendAsync(ReceiveErrorMethod, message);
 }
 #endregion

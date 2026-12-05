@@ -9,6 +9,7 @@ import {
   HttpTransportType
 } from '@microsoft/signalr';
 import { FileUploadProps } from './FileUploadProps';
+import { getAccessToken } from '../../auth/authConfig';
 
 // Use the relative URL since we're using the Vite proxy
 const SIGNALR_HUB_URL = '/progressHub';
@@ -27,6 +28,8 @@ const FileUpload: React.FC<FileUploadProps> = ({ onFileUpload }): React.ReactEle
         
         const newConnection = new HubConnectionBuilder()
           .withUrl(SIGNALR_HUB_URL, {
+            // The hub only accepts signed-in users and sends each user only their own progress.
+            accessTokenFactory: () => getAccessToken() ?? '',
             // Try all transport types
             transport: 
               HttpTransportType.WebSockets | 

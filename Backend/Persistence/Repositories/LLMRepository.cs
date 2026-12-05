@@ -73,8 +73,9 @@ public class LLMRepository(
     /// <returns>
     ///     QueryAnswer. The answer to the question as interpreted by the LLM model
     /// </returns>
-    public async Task<QueryAnswer> QueryLLM(string document_id, string question, CancellationToken cancellationToken = default) => 
-        await _queryService.PostAsync(
+    public async Task<QueryAnswer> QueryLLM(string document_id, string question, CancellationToken cancellationToken = default)
+    {
+        var answer = await _queryService.PostAsync(
             QUERY_URL, 
             new 
             {
@@ -83,6 +84,12 @@ public class LLMRepository(
             },
             cancellationToken
         );
+        // The LLM service replies with snake_case document_id, which does not
+        // bind to DocumentId, so fill it in from the request.
+        if (answer is not null && string.IsNullOrEmpty(answer.DocumentId))
+            answer.DocumentId = document_id;
+        return answer!;
+    }
 
     /// <summary>
     /// Compute the embedding of a given text

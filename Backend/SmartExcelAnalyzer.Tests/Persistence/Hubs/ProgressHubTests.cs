@@ -6,23 +6,25 @@ using Persistence.Hubs;
 public class ProgressHubTests
 {
     private readonly Mock<IHubCallerClients> _mockClients;
-    private readonly Mock<IClientProxy> _mockClientProxy;
+    private readonly Mock<ISingleClientProxy> _mockClientProxy;
     private readonly Mock<ILogger<ProgressHub>> _mockLogger;
     private readonly ProgressHub _hub;
 
     public ProgressHubTests()
     {
         _mockClients = new Mock<IHubCallerClients>();
-        _mockClientProxy = new Mock<IClientProxy>();
+        _mockClientProxy = new Mock<ISingleClientProxy>();
         _mockLogger = new Mock<ILogger<ProgressHub>>();
         _hub = new ProgressHub(_mockLogger.Object);
         
-        _mockClients.Setup(c => c.All).Returns(_mockClientProxy.Object);
+        _mockClients.Setup(c => c.Caller).Returns(_mockClientProxy.Object);
+        // The hub is compiled against the older IHubCallerClients<IClientProxy>.Caller, so set that up too.
+        _mockClients.As<IHubCallerClients<IClientProxy>>().Setup(c => c.Caller).Returns(_mockClientProxy.Object);
         _hub.Clients = _mockClients.Object;
     }
 
     [Fact]
-    public async Task SendProgress_ShouldSendProgressToAllClients()
+    public async Task SendProgress_ShouldSendProgressOnlyToCaller()
     {
         double progress = 50;
         double total = 100;
@@ -50,7 +52,7 @@ public class ProgressHubTests
     }
 
     [Fact]
-    public async Task SendError_ShouldSendErrorToAllClients()
+    public async Task SendError_ShouldSendErrorOnlyToCaller()
     {
         string errorMessage = "Test error message";
 

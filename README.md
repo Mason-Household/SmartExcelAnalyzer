@@ -41,6 +41,7 @@
       - [macOS](#llm-setup-🍎-macos)
       - [Linux](#llm-setup-🐧-linux)
     - [Run the whole project with docker compose](#run-the-whole-project-with-docker-compose)
+  - [Sign-in (Amazon Cognito)](#-sign-in-amazon-cognito)
   - [Docker](#-docker)
   - [Testing](#-testing)
   - [Contact](#-contact)
@@ -190,18 +191,22 @@ The application uses a CQRS (Command Query Responsibility Segregation) pattern w
 
 ## Usage
 
-1. **Upload an Excel file** through the web interface.
+1. **Sign in.** Every user has their own account; see [Sign-in](#-sign-in-amazon-cognito). Locally you can sign in as any username.
 
-2. **Wait for the file to be processed and indexed**.
+2. **Upload an Excel file** through the web interface.
 
-3. **Use the query interface** to ask questions about your data, life in general, the nature of the universe, or just about your day.
+3. **Wait for the file to be processed and indexed**.
 
-4. **View the results and insights** if you specify a number of rows, you will be given the option to save the results to a new excel file. Otherwise it will just try to answer your question.
+4. **Use the query interface** to ask questions about your data, life in general, the nature of the universe, or just about your day.
+
+5. **View the results and insights** if you specify a number of rows, you will be given the option to save the results to a new excel file. Otherwise it will just try to answer your question.
 
 ## API Documentation
 
-API documentation is available via Swagger UI. After starting the backend service, navigate to:
+API documentation is available via Swagger UI in Development. After starting the backend service, navigate to:
 [http://localhost:5000/swagger](http://localhost:5000/swagger)
+
+Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <access token>`. In Swagger, click **Authorize** and paste a token. To get one locally, sign in to the app and copy the token from the browser's session storage (`oidc.user:...` → `access_token`).
 
 </details>
 
@@ -393,13 +398,15 @@ API documentation is available via Swagger UI. After starting the backend servic
       docker compose up --build -d
       ```
 
+      The first start downloads the AI models (several GB), so the backend waits until `llm-service` reports healthy. Check progress with `docker compose ps` or `docker logs llm-service`.
+
   2. Scale up the llm-service:
 
       ```powershell
       docker compose up --scale llm-service=3 -d
       ```
   
-  3. Access the frontend application at <http://localhost:81>. Swagger is at <http://localhost:81/swagger> (local compose runs the backend in Development; Swagger is off in other environments).
+  3. Access the frontend application at <http://localhost:81> and click **Sign in**. Compose runs a local mock sign-in server, so type any username (for example `alice`) and submit; no AWS account is needed. Swagger is at <http://localhost:81/swagger> (local compose runs the backend in Development; Swagger is off in other environments).
 
   4. Tear down the docker compose network with command:
 
@@ -408,6 +415,47 @@ API documentation is available via Swagger UI. After starting the backend servic
       ```
 
 </details>
+
+## 🔐 Sign-in (Amazon Cognito)
+
+Every API call and the upload-progress connection require a signed-in user. Sign-in uses standard OpenID Connect, so the same code works with two issuers:
+
+| Where | Issuer | Accounts |
+| --- | --- | --- |
+| `docker compose` (default) | Local mock server ([mock-oauth2-server](https://github.com/navikt/mock-oauth2-server)) on <http://localhost:8090> | Any username you type; nothing to set up |
+| AWS | Amazon Cognito user pool | Real accounts with email sign-in |
+
+The backend takes the user's id from the token's `sub` claim and never from the request. Upload progress is sent only to that user. The backend also rejects tokens from any other issuer or app client.
+
+### Testing two users locally
+
+Open <http://localhost:81> in a normal window and sign in as `alice`, then in a private window sign in as `bob`. Each window only sees its own upload progress.
+
+### Using a real Cognito user pool
+
+1. In the AWS console, create a Cognito **user pool** (Essentials tier) with email sign-in.
+2. Add an **app client** of type *public client* (no client secret) with the authorization code grant and the scopes `openid`, `email`, `profile`.
+3. Set the app client's **allowed callback URLs** and **allowed sign-out URLs** to `http://localhost:81/` for local testing (Cognito allows `http://localhost`), plus your production URL later.
+4. Create a **Cognito domain** for the managed login page.
+5. Put these in `.env` next to `docker-compose.yml`, then run `docker compose up -d`:
+
+    ```bash
+    AUTH_AUTHORITY=https://cognito-idp.<region>.amazonaws.com/<user-pool-id>
+    AUTH_METADATA_ADDRESS=https://cognito-idp.<region>.amazonaws.com/<user-pool-id>/.well-known/openid-configuration
+    AUTH_CLIENT_ID=<app-client-id>
+    AUTH_LOGOUT_URL=https://<your-cognito-domain>/logout
+    ```
+
+### Settings reference
+
+| Backend (`appsettings.json` / env) | Frontend (Vite env) | Meaning |
+| --- | --- | --- |
+| `Auth:Authority` / `Auth__Authority` | `VITE_OIDC_AUTHORITY` | Token issuer URL as the browser sees it |
+| `Auth:MetadataAddress` / `Auth__MetadataAddress` | n/a | Optional: where the backend fetches the issuer's keys, if it reaches the issuer by a different address |
+| `Auth:ClientId` / `Auth__ClientId` | `VITE_OIDC_CLIENT_ID` | App client id; tokens for other clients are rejected |
+| n/a | `VITE_OIDC_LOGOUT_URL` | Cognito only: `https://<domain>/logout` |
+
+Running the backend with `dotnet run` uses `Backend/API/appsettings.json`, which points at the mock server on <http://localhost:8090>. Start just that container with `docker compose up -d mock-oauth2`. The backend refuses to start if `Auth:Authority` or `Auth:ClientId` is missing.
 
 ## 🐳 Docker
 

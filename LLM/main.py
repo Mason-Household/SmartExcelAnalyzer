@@ -4,7 +4,7 @@ import torch
 import logging
 import requests
 from enum import Enum
-from typing import List, Optional
+from typing import Callable, List, Optional
 from pydantic import BaseModel
 from transformers import pipeline
 from qdrant_client.http import models
@@ -97,24 +97,55 @@ async def health():
         raise HTTPException(status_code=500, detail="Models failed to load at startup")
     return {"status": "ok"}
 
-def build_prompt(question: str, rows: List[dict], columns: Optional[List[str]] = None) -> str:
-    """Render retrieved rows as a readable table so the model can reason over them."""
-    lines = []
-    for index, row in enumerate(rows, start=1):
-        keys = [c for c in columns if c in row] if columns else list(row.keys())
-        fields = " | ".join(
-            f"{key}: {row[key]}" for key in keys
-            if key != "embedding" and str(row.get(key, "")).strip()
-        )
-        lines.append(f"Row {index}: {fields}")
-    table = "\n".join(lines)
-    return (
+def format_row(index: int, row: dict, columns: Optional[List[str]] = None) -> str:
+    keys = [c for c in columns if c in row] if columns else list(row.keys())
+    fields = " | ".join(
+        f"{key}: {row[key]}" for key in keys
+        if key != "embedding" and str(row.get(key, "")).strip()
+    )
+    return f"Row {index}: {fields}"
+
+
+def build_prompt(
+    question: str,
+    rows: List[dict],
+    columns: Optional[List[str]] = None,
+    count_tokens: Optional[Callable[[str], int]] = None,
+    max_tokens: Optional[int] = None,
+) -> str:
+    """Render retrieved rows as a readable table so the model can reason over them.
+
+    The model only reads its first max_tokens tokens and cuts the rest. If the
+    rows ran past that limit, the question at the end was cut off and the model
+    just repeated the rows back. So the question comes first, and rows are
+    added only while the whole prompt still fits.
+    """
+    header = (
+        f"Question: {question}\n"
         "Answer the question using only the spreadsheet rows below. "
         "If the rows do not contain the answer, say you do not have enough information.\n\n"
-        f"Rows:\n{table}\n\n"
-        f"Question: {question}\n"
-        "Answer:"
+        "Rows:\n"
     )
+    footer = f"\n\nQuestion: {question}\nAnswer:"
+
+    lines: List[str] = []
+    for index, row in enumerate(rows, start=1):
+        candidate = lines + [format_row(index, row, columns)]
+        prompt = header + "\n".join(candidate) + footer
+        if lines and count_tokens and max_tokens and count_tokens(prompt) > max_tokens:
+            break
+        lines = candidate
+    return header + "\n".join(lines) + footer
+
+
+def count_model_tokens(text: str) -> int:
+    return len(model.tokenizer(text, truncation=False)["input_ids"])
+
+
+def model_max_tokens() -> int:
+    limit = getattr(model.tokenizer, "model_max_length", 512)
+    # Some tokenizers report a huge sentinel when no limit is configured.
+    return limit if limit and limit < 100_000 else 512
 
 
 @app.post("/query", response_model=QueryResponse)
@@ -177,7 +208,13 @@ async def process_query(query: Query) -> QueryResponse:
                 columns=list(frame.columns)
             )
 
-        prompt = build_prompt(query.question, relevant_rows, list(frame.columns))
+        prompt = build_prompt(
+            query.question,
+            relevant_rows,
+            list(frame.columns),
+            count_tokens=count_model_tokens,
+            max_tokens=model_max_tokens(),
+        )
         result = model(
             prompt,
             max_new_tokens=200,

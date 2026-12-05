@@ -132,6 +132,35 @@ public class ExcelFileServiceTests
         result.Should().Be(expectedHash);
     }
 
+    [Fact]
+    public async Task PrepareExcelFileForLLMAsync_TitleRowAboveHeader_UsesRealHeaderRow()
+    {
+        using var package = new ExcelPackage();
+        var worksheet = package.Workbook.Worksheets.Add("Sheet1");
+        worksheet.Cells["B1"].Value = "Excel Sample Data";
+        worksheet.Cells["B3"].Value = "Project Name";
+        worksheet.Cells["C3"].Value = "Task Name";
+        worksheet.Cells["D3"].Value = "Assigned to";
+        worksheet.Cells["E3"].Value = "Days Required";
+        worksheet.Cells["B4"].Value = "Research";
+        worksheet.Cells["C4"].Value = "Research Paper Writing";
+        worksheet.Cells["D4"].Value = "Peter";
+        worksheet.Cells["E4"].Value = 27;
+        worksheet.Cells["B5"].Value = "Events";
+        worksheet.Cells["C5"].Value = "Event Planning";
+        worksheet.Cells["D5"].Value = "Laura";
+        worksheet.Cells["E5"].Value = 25;
+        SetupMockFileStream(package.GetAsByteArray());
+
+        var result = await Sut.PrepareExcelFileForLLMAsync(_mockFile.Object);
+
+        var summary = result.Summary!["Summary"].Should().BeOfType<ExcelFileSummary>().Subject;
+        summary.Columns.Should().Equal("Project Name", "Task Name", "Assigned to", "Days Required");
+        result.Rows.Should().HaveCount(2);
+        result.Rows.Should().NotContain(row => row.Values.Any(v => Equals(v, "Project Name")));
+        summary.Sums.Should().ContainKey("Days Required").WhoseValue.Should().Be(52);
+    }
+
     private static byte[] CreateTestExcelData()
     {
         using var package = new ExcelPackage();

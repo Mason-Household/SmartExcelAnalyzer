@@ -15,6 +15,8 @@ public class UploadFileCommand : IRequest<string?>
 {
     [Required]
     public IFormFile File { get; set; } = null!;    
+    /// <summary>The signed-in user's id ("sub" claim). Progress is sent only to this user.</summary>
+    public string UserId { get; set; } = string.Empty;
     public IProgress<(double ParseProgress, double SaveProgress)> Progress { get; set; } = new Progress<(double, double)>();
 }
 
@@ -80,6 +82,7 @@ public class UploadFileCommandHandler(
         )>(
             async report =>
                 await _hubContext.SendProgress(
+                    request.UserId,
                     report.ParseProgress, 
                     report.SaveProgress, 
                     cancellationToken

@@ -19,6 +19,11 @@ x-backend-env: &backend-env
   LLMServiceOptions__LLM_SERVICE_URL: http://llm-service:8000
   LLMServiceOptions__LLM_SERVICE_URLS__0: http://llm-service:8000
   QDRANT_API_KEY: local-1234567890abcdef
+  # Sign-in. Locally this points at the mock-oauth2 service below; in AWS it is the Cognito user pool.
+  # Authority is the issuer as the browser sees it; MetadataAddress is how the backend reaches it inside Docker.
+  Auth__Authority: ${AUTH_AUTHORITY:-http://localhost:8090/default}
+  Auth__MetadataAddress: ${AUTH_METADATA_ADDRESS:-http://mock-oauth2:8080/default/.well-known/openid-configuration}
+  Auth__ClientId: ${AUTH_CLIENT_ID:-smart-excel-analyzer}
 
 x-llm-env: &llm-env
   QDRANT_HOST: qdrant
@@ -30,8 +35,21 @@ x-llm-env: &llm-env
   TEXT_GENERATION_MODEL: google/flan-t5-large
 
 services:
+  # Local stand-in for Amazon Cognito: a sign-in page that accepts any username.
+  # Open the app, click "Sign in", type a name (e.g. alice), and submit.
+  mock-oauth2:
+    image: ghcr.io/navikt/mock-oauth2-server:7.0.2
+    container_name: mock-oauth2
+    ports:
+      - "8090:8080"
+    environment:
+      SERVER_PORT: 8080
+      JSON_CONFIG: '{"interactiveLogin": true}'
+    networks:
+      - smart-excel-network
+
   traefik:
-    image: traefik:v2.9
+    image: traefik:v3.6
     container_name: traefik
     command:
       - "--providers.docker=true"
@@ -62,6 +80,13 @@ services:
       - model_cache:/app/model_cache
     environment:
       <<: *llm-env
+    # The first start downloads several GB of models before port 8000 opens.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15m
     depends_on:
       - qdrant
     networks:
@@ -78,8 +103,13 @@ services:
     environment:
       <<: *backend-env
     depends_on:
-      - qdrant
-      - llm-service
+      qdrant:
+        condition: service_started
+      mock-oauth2:
+        condition: service_started
+      # Wait until the AI service has finished loading its models, so uploads don't fail.
+      llm-service:
+        condition: service_healthy
     networks:
       - smart-excel-network
     labels:
@@ -98,6 +128,9 @@ services:
     environment:
       - VITE_BASE_API_URL=/api
       - VITE_SIGNALR_HUB_URL=/progressHub
+      - VITE_OIDC_AUTHORITY=${AUTH_AUTHORITY:-http://localhost:8090/default}
+      - VITE_OIDC_CLIENT_ID=${AUTH_CLIENT_ID:-smart-excel-analyzer}
+      - VITE_OIDC_LOGOUT_URL=${AUTH_LOGOUT_URL:-}
     depends_on:
       - backend
     networks:

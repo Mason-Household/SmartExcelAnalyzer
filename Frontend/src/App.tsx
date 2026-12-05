@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
-import { Paper, Snackbar, Alert, Box } from '@mui/material';
+import { Paper, Snackbar, Alert, Box, Button, Typography } from '@mui/material';
+import { useAuth } from 'react-oidc-context';
+import { buildLogoutUrl } from './auth/authConfig';
 import { submitQuery, uploadFile } from './services/analysisApi.ts';
 import DocumentList from './components/DocumentList/DocumentList';
 import FileUpload from './components/FileUpload/FileUpload';
@@ -49,6 +51,20 @@ const originalTheme = createTheme({
 });
 
 function SmartExcelAnalyzerApp() {
+  const auth = useAuth();
+  const profile = auth.user?.profile;
+  const signedInAs = profile?.email ?? profile?.preferred_username ?? profile?.name ?? profile?.sub;
+
+  const handleSignOut = async () => {
+    const cognitoLogoutUrl = buildLogoutUrl();
+    if (cognitoLogoutUrl) {
+      await auth.removeUser();
+      window.location.assign(cognitoLogoutUrl);
+    } else {
+      await auth.signoutRedirect();
+    }
+  };
+
   const [theme, setTheme] = useState(originalTheme);
   const [toastOpen, setToastOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
@@ -137,6 +153,24 @@ function SmartExcelAnalyzerApp() {
             p: 3,
           }}
         >
+          <Box
+            sx={{
+              width: '100%',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              alignItems: 'center',
+              gap: 2,
+            }}
+          >
+            {signedInAs && (
+              <Typography variant="body2" color="text.secondary">
+                Signed in as {signedInAs}
+              </Typography>
+            )}
+            <Button size="small" variant="outlined" onClick={() => void handleSignOut()}>
+              Sign out
+            </Button>
+          </Box>
           <Paper
             elevation={3}
             sx={{

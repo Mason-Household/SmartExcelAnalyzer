@@ -469,7 +469,7 @@ cd Backend && QDRANT_TEST_HOST=localhost QDRANT_TEST_API_KEY=local-1234567890abc
 cd LLM && QDRANT_URL=http://localhost:6333 QDRANT_API_KEY=local-1234567890abcdef python -m pytest test_isolation.py
 ```
 
-Compose publishes Qdrant on `localhost` only (ports 6333 and 6334), so these reach it from your machine.
+Compose publishes Qdrant on `localhost` only (ports 6333 and 6334), and Qdrant requires its API key on every request, so nothing can read it without the key.
 
 ### Using a real Cognito user pool
 
@@ -513,7 +513,7 @@ Running the backend with `dotnet run` uses `Backend/API/appsettings.json`, which
 
 - Backend tests: Run dotnet test in the ./Backend/ directory. Tests that need a real Qdrant are skipped unless `QDRANT_TEST_HOST` is set; see [Per-user document isolation](#-per-user-document-isolation).
   
-- LLM service tests: `cd LLM && python -m pytest test_answering.py test_isolation.py` (`test_isolation.py` needs `QDRANT_URL`).
+- LLM service tests: `cd LLM && python -m pytest test_answering.py test_schemas.py test_isolation.py` (`test_isolation.py` needs `QDRANT_URL`).
   
 - Frontend tests: Run npm test in the ./Frontend/ directory.
   

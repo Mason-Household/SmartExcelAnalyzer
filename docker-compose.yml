@@ -70,8 +70,10 @@ services:
     image: qdrant/qdrant:latest
     container_name: qdrant
     environment:
-      QDRANT_API_KEY: local-1234567890abcdef
+      # Qdrant only enforces a key set through its own config variable.
+      QDRANT__SERVICE__API_KEY: local-1234567890abcdef
     # Reachable from this machine only, for the isolation tests (see README).
+    # Every request needs the API key above.
     ports:
       - "127.0.0.1:6333:6333"
       - "127.0.0.1:6334:6334"

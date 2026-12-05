@@ -18,18 +18,22 @@ jobs:
     services:
       qdrant:
         image: qdrant/qdrant:latest
+        env:
+          QDRANT__SERVICE__API_KEY: ci-isolation-key
         ports:
           - 6333:6333
           - 6334:6334
     env:
       QDRANT_TEST_HOST: localhost
+      QDRANT_TEST_API_KEY: ci-isolation-key
       QDRANT_URL: http://localhost:6333
+      QDRANT_API_KEY: ci-isolation-key
     steps:
       - uses: actions/checkout@v4
 
       - name: Wait for Qdrant
         run: |
-          for i in $(seq 1 30); do curl -sf http://localhost:6333/readyz && exit 0; sleep 2; done
+          for i in $(seq 1 30); do curl -sf -H "api-key: $QDRANT_API_KEY" http://localhost:6333/readyz && exit 0; sleep 2; done
           echo "Qdrant did not become ready" && exit 1
 
       - uses: actions/setup-dotnet@v4
@@ -48,5 +52,5 @@ jobs:
       - name: LLM service isolation tests
         working-directory: ./LLM
         run: |
-          pip install "qdrant-client==1.12.1" pandas requests pytest
-          python -m pytest -p no:cacheprovider test_isolation.py test_answering.py
+          pip install "qdrant-client==1.12.1" "pydantic>=1.10.13,<2" pandas requests pytest
+          python -m pytest -p no:cacheprovider test_isolation.py test_answering.py test_schemas.py

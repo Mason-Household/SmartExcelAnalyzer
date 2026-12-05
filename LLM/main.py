@@ -6,7 +6,8 @@ import logging
 import requests
 from enum import Enum
 from typing import Callable, List, Optional
-from pydantic import BaseModel, constr
+from pydantic import BaseModel
+from schemas import Query, QueryResponse
 from transformers import pipeline
 from qdrant_client import QdrantClient
 from fastapi import FastAPI, HTTPException
@@ -52,19 +53,6 @@ class EnvironmentVariables(str, Enum):
     EMBEDDING_MODEL = "EMBEDDING_MODEL"
     QDRANT_USE_HTTPS = "QDRANT_USE_HTTPS"
     TEXT_GENERATION_MODEL = "TEXT_GENERATION_MODEL"
-
-class Query(BaseModel):
-    # The owner, from the backend's verified sign-in token. Every Qdrant read
-    # below is filtered by it (see tenancy.py), so it is required.
-    user_id: constr(strip_whitespace=True, min_length=1)
-    document_id: constr(strip_whitespace=True, min_length=1)
-    question: str
-
-class QueryResponse(Query): 
-    answer: str
-    relevantRows: list
-    # Row payloads are unordered maps, so the sheet's column order is sent alongside.
-    columns: List[str] = []
 
 class ComputeEmbedding(BaseModel):
     text: str

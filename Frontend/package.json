@@ -14,7 +14,7 @@
     "@emotion/react": "^11.13.3",
     "@emotion/styled": "^11.13.0",
     "@microsoft/signalr": "^8.0.7",
-    "@mui/icons-material": "^6.1.2",
+    "@mui/icons-material": "^9.6.0",
     "@mui/material": "^6.1.2",
     "axios": "^1.7.7",
     "oidc-client-ts": "^3.5.0",

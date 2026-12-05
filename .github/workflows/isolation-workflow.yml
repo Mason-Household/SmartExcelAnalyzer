@@ -1,0 +1,51 @@
+name: Cross-user isolation tests
+
+# Proves that one user can never read another user's rows: user A stores a
+# sheet with a unique marker, user B asks with A's document id, and nothing
+# comes back. Runs the backend and LLM-service read paths against a real Qdrant.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  isolation:
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+          - 6334:6334
+    env:
+      QDRANT_TEST_HOST: localhost
+      QDRANT_URL: http://localhost:6333
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for Qdrant
+        run: |
+          for i in $(seq 1 30); do curl -sf http://localhost:6333/readyz && exit 0; sleep 2; done
+          echo "Qdrant did not become ready" && exit 1
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Backend isolation tests
+        working-directory: ./Backend
+        run: dotnet test SmartExcelAnalyzer.Tests --filter "Category=Isolation|FullyQualifiedName~QdrantOwnershipTests|FullyQualifiedName~SubmitQueryTests|FullyQualifiedName~AnalysisControllerTests"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+
+      - name: LLM service isolation tests
+        working-directory: ./LLM
+        run: |
+          pip install "qdrant-client==1.12.1" "pandas==1.5.3" "numpy==1.23.0" requests pytest
+          python -m pytest -p no:cacheprovider test_isolation.py test_answering.py

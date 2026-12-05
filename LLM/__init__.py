@@ -1,1 +1,1 @@
-from .main import app, compute_embedding, compute_batch_embedding, health, process_query
+# Package marker. Import modules directly (e.g. `from analytics import ...`); importing main here would load the models.

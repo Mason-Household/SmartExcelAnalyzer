@@ -27,18 +27,10 @@ public class QdrantDatabaseWrapper(
 ) : IDatabaseWrapper
 {
     #region Fields
-    private static byte[] NextRandomBytes
-    {
-        get
-        {
-            Random.NextBytes(RandomBytes);
-            return RandomBytes;
-        }
-    }
-    private static Random Random => new();
-    private static byte[] RandomBytes => new byte[4];
     private int BatchSize => options.Value.SAVE_BATCH_SIZE;
     private readonly Vectors _dummyVector = new(new float[] { 0.0f });
+    public const string UserIdField = "user_id";
+    public const string DocumentIdField = "document_id";
     private string DocumentCollectionName => options.Value.CollectionName;
     private string SummaryCollectionName => options.Value.CollectionNameTwo;
     private int MaxDegreeOfParallelism => options.Value.MAX_CONNECTION_COUNT;
@@ -56,14 +48,15 @@ public class QdrantDatabaseWrapper(
     /// <returns></returns>
     public async Task<string?> StoreVectorsAsync(
         IEnumerable<ConcurrentDictionary<string, object>> rows,
-        string? documentId = null,
+        string userId,
+        string documentId,
         CancellationToken cancellationToken = default
     )
     {
+        RequireOwner(userId, documentId);
         _logger.LogInformation("Starting StoreVectorsAsync with {RowCount} rows", rows.Count());
-        documentId ??= NewDocumentId();
         _logger.LogInformation("Document ID: {DocumentId}", documentId);
-        var points = await CreateRowsInParallelAsync(documentId, rows, cancellationToken);
+        var points = await CreateRowsInParallelAsync(userId, documentId, rows, cancellationToken);
         _logger.LogInformation("Created {PointCount} points", points.Count());
         if (points.Any())
         {
@@ -94,11 +87,13 @@ public class QdrantDatabaseWrapper(
     /// <param name="cancellationToken"></param>
     /// <returns>Greater than 0 if success</returns>
     public async Task<int?> StoreSummaryAsync(
+        string userId,
         string documentId,
         ConcurrentDictionary<string, object> summary,
         CancellationToken cancellationToken = default
     )
     {
+        RequireOwner(userId, documentId);
         try
         {
             var summaryData = new PointStruct 
@@ -107,7 +102,8 @@ public class QdrantDatabaseWrapper(
                 Vectors = _dummyVector 
             };
             summaryData.Payload["is_summary"] = new Value { BoolValue = true };
-            summaryData.Payload["document_id"] = new Value { StringValue = documentId };
+            summaryData.Payload[UserIdField] = new Value { StringValue = userId };
+            summaryData.Payload[DocumentIdField] = new Value { StringValue = documentId };
             summaryData.Payload["content"] = new Value { StringValue = JsonSerializer.Serialize(summary, _serializerOptions) };
             
             await _client.UpsertAsync(
@@ -134,6 +130,7 @@ public class QdrantDatabaseWrapper(
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     public async Task<IEnumerable<ConcurrentDictionary<string, object>>> GetRelevantDocumentsAsync(
+        string userId,
         string documentId,
         float[] queryVector,
         int topRelevantCount,
@@ -143,7 +140,7 @@ public class QdrantDatabaseWrapper(
         var searchResult = await _client.SearchAsync(// Native Qdrant Vector Search
             collectionName: DocumentCollectionName,
             vector: queryVector.AsMemory(),// Our Query as a vector interpreted by the LLM
-            filter: MatchKeyword("document_id", documentId), // On our specific excel file
+            filter: OwnedBy(userId, documentId), // Only this user's copy of this excel file
             limit: (ulong)topRelevantCount, // Number of results the user is interested in
             cancellationToken: cancellationToken
         );
@@ -160,12 +157,30 @@ public class QdrantDatabaseWrapper(
         ?? [];
     }
 
+    public async Task<bool> DocumentExistsAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(documentId)) return false;
+        var count = await _client.CountAsync(
+            DocumentCollectionName,
+            OwnedBy(userId, documentId),
+            exact: false,
+            cancellationToken: cancellationToken
+        );
+        return count > 0;
+    }
+
+    /// <summary>
     /// Simple lookup for the summary
     /// </summary>
     /// <param name="documentId"></param>
     /// <param name="cancellationToken"></param>    
     /// <returns></returns>
     public async Task<ConcurrentDictionary<string, object>> GetSummaryAsync(
+        string userId,
         string documentId, 
         CancellationToken cancellationToken = default
     )
@@ -173,7 +188,7 @@ public class QdrantDatabaseWrapper(
         var searchResult = await _client.SearchAsync(
             collectionName: SummaryCollectionName,
             vector: new float[1],
-            filter: MatchKeyword("document_id", documentId),
+            filter: OwnedBy(userId, documentId),
             limit: 1,
             cancellationToken: cancellationToken
         );
@@ -188,10 +203,25 @@ public class QdrantDatabaseWrapper(
     #endregion
 
     #region Private Methods
-    private static string NewDocumentId() => BitConverter.ToString(NextRandomBytes).Replace("-", "");
+    /// <summary>
+    /// The only filter reads use: the owner and the document must both match, so a
+    /// document id on its own never reaches another user's rows.
+    /// </summary>
+    internal static Filter OwnedBy(string userId, string documentId)
+    {
+        RequireOwner(userId, documentId);
+        return MatchKeyword(UserIdField, userId) & MatchKeyword(DocumentIdField, documentId);
+    }
+
+    private static void RequireOwner(string userId, string documentId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+    }
 
     private async Task<IEnumerable<PointStruct>> CreateRowsInParallelAsync(
-        string? documentId,
+        string userId,
+        string documentId,
         IEnumerable<ConcurrentDictionary<string, object>> rows,
         CancellationToken cancellationToken = default
     )
@@ -203,7 +233,7 @@ public class QdrantDatabaseWrapper(
             parallelOptions,
             async (row, ct) =>
             {
-                points.Add(await CreateRow(documentId!, row));
+                points.Add(await CreateRow(userId, documentId, row));
                 await Task.CompletedTask;
             }
         );
@@ -211,7 +241,8 @@ public class QdrantDatabaseWrapper(
     }
 
     private async Task<PointStruct> CreateRow(
-        string? documentId, 
+        string userId,
+        string documentId, 
         ConcurrentDictionary<string, object> row
     )
     {
@@ -222,7 +253,8 @@ public class QdrantDatabaseWrapper(
                 ? embeddingVector
                 : Array.Empty<float>()
         };
-        if (documentId is not null) point.Payload.Add("document_id", new Value { StringValue = documentId.ToString() });
+        point.Payload.Add(UserIdField, new Value { StringValue = userId });
+        point.Payload.Add(DocumentIdField, new Value { StringValue = documentId });
         // The embedding lives in the vector, so keep it out of the stored content the LLM reads back.
         var content = new ConcurrentDictionary<string, object>(
             row.Where(kvp => kvp.Key != "embedding"));
@@ -295,6 +327,13 @@ public interface IQdrantClient
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default
     );
+
+    Task<ulong> CountAsync(
+        string collectionName,
+        Filter? filter = null,
+        bool exact = true,
+        CancellationToken cancellationToken = default
+    );
 }
 
 [ExcludeFromCodeCoverage]
@@ -355,4 +394,12 @@ public class QdrantClientWrapper(
             timeout,
             cancellationToken
         );
+
+    public Task<ulong> CountAsync(
+        string collectionName,
+        Filter? filter = null,
+        bool exact = true,
+        CancellationToken cancellationToken = default
+    ) =>
+        _client.CountAsync(collectionName, filter, exact, cancellationToken: cancellationToken);
 }

@@ -80,6 +80,13 @@ services:
       - model_cache:/app/model_cache
     environment:
       <<: *llm-env
+    # The first start downloads several GB of models before port 8000 opens.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15m
     depends_on:
       - qdrant
     networks:
@@ -96,9 +103,13 @@ services:
     environment:
       <<: *backend-env
     depends_on:
-      - qdrant
-      - llm-service
-      - mock-oauth2
+      qdrant:
+        condition: service_started
+      mock-oauth2:
+        condition: service_started
+      # Wait until the AI service has finished loading its models, so uploads don't fail.
+      llm-service:
+        condition: service_healthy
     networks:
       - smart-excel-network
     labels:

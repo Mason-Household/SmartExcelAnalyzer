@@ -24,6 +24,10 @@ public class UploadFileCommandValidator : AbstractValidator<UploadFileCommand>
 {
     public UploadFileCommandValidator()
     {
+        RuleFor(x => x.UserId)
+            .NotEmpty()
+            .WithMessage("UserId is required.");
+
         RuleFor(x => x.File)
             .NotNull()
             .WithMessage("File is required.");
@@ -99,6 +103,7 @@ public class UploadFileCommandHandler(
             ? null 
             : await SaveToVectorDatabaseAsync(
                 data: summarizedExcelData, 
+                userId: request.UserId,
                 fileName: request.File!.FileName, 
                 progress: progress, 
                 cancellationToken: cancellationToken
@@ -129,6 +134,7 @@ public class UploadFileCommandHandler(
 
     private async Task<string?> SaveToVectorDatabaseAsync(
         SummarizedExcelData data, 
+        string userId,
         string fileName, 
         IProgress<(double, double)> progress, 
         CancellationToken cancellationToken = default
@@ -136,8 +142,12 @@ public class UploadFileCommandHandler(
     {
         _logger.LogTrace(LogSavingDocument, fileName);
         var stopwatch = Now;
+        // Ids are random and made here, never taken from the client, so they
+        // can't be guessed and two uploads of the same file never collide.
         var documentId = await _vectorDbRepository.SaveDocumentAsync(
             data, 
+            userId,
+            NewDocumentId(),
             progress, 
             cancellationToken
         );           
@@ -153,4 +163,6 @@ public class UploadFileCommandHandler(
     }
 
     private static Stopwatch Now => Stopwatch.StartNew();
+
+    internal static string NewDocumentId() => Guid.NewGuid().ToString();
 }

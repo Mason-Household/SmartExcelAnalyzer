@@ -7,7 +7,6 @@ using Application.Commands;
 using Domain.Persistence.DTOs;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace API.Controllers;
 
@@ -16,14 +15,14 @@ namespace API.Controllers;
 /// dependencies: IMediator, IProgressHubWrapper
 /// routes: api/analysis
 /// endpoints: /query, /upload
+/// Every endpoint acts as the signed-in user only; user ids never come from the request.
 /// </summary>
 [ApiController]
 [Authorize]
 [Route("api/[controller]")]
 public class AnalysisController(
     IMediator _mediator, 
-    IProgressHubWrapper _hubContext, 
-    IMemoryCache _cache
+    IProgressHubWrapper _hubContext
 ) : ControllerBase
 {
     /// <summary>The signed-in user's id, taken from the verified token, never from the request body.</summary>
@@ -43,11 +42,18 @@ public class AnalysisController(
     [HttpPost("query")]
     [CommonResponseTypesAttribute]
     [ProducesResponseType(typeof(QueryAnswer), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SubmitQuery(
         [FromBody] SubmitQuery queryAboutExcelDocument,
         CancellationToken cancellationToken = default
-    ) =>
-        Ok(await _mediator.Send(queryAboutExcelDocument, cancellationToken));
+    )
+    {
+        if (CurrentUserId is not { } userId) return Unauthorized();
+        queryAboutExcelDocument.UserId = userId;
+        var answer = await _mediator.Send(queryAboutExcelDocument, cancellationToken);
+        // Someone else's document and a missing one get the same answer.
+        return answer is null ? NotFound("Document not found.") : Ok(answer);
+    }
 
     /// <summary>
     /// Uploads an excel file to the vector database and returns the documentId. 
@@ -67,8 +73,6 @@ public class AnalysisController(
     ) 
     {
         if (CurrentUserId is not { } userId) return Unauthorized();
-        var uploadId = fileToUpload.FileName + DateTime.UtcNow.ToString()[8..];
-        _cache.Set(fileToUpload.FileName, uploadId);
         return Ok(
             new
             {
@@ -92,86 +96,5 @@ public class AnalysisController(
                 }, cancellationToken)
             }
         );
-    }
-        
-
-    [HttpPost("initialize-upload")]
-    [CommonResponseTypesAttribute]
-    [ProducesResponseType(typeof(InitializeUploadResponse), StatusCodes.Status200OK)]
-    public IActionResult InitializeUpload([FromBody] InitializeUploadRequest request)
-    {
-        var uploadId = request.Filename + DateTime.UtcNow.ToString()[8..];
-        _cache.Set(request.Filename, uploadId);
-        _cache.Set(uploadId, request.Filename);
-        return Ok(new InitializeUploadResponse
-        {
-            Filename = request.Filename,
-            DocumentId = uploadId
-        });
-    }
-
-    [HttpPost("upload-chunk")]
-    [CommonResponseTypesAttribute]
-    [ProducesResponseType(typeof(UploadResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UploadChunk(
-        [FromForm] IFormFile file,
-        [FromForm] int chunkIndex,
-        [FromForm] int totalChunks,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (CurrentUserId is not { } userId) return Unauthorized();
-        var uploadCommand = new UploadFileCommand
-        {
-            File = file,
-            UserId = userId,
-            Progress = new Progress<(
-                double ParseProgress,
-                double SaveProgress
-            )>(
-                async progressTuple =>
-                    await _hubContext.SendProgress(
-                        userId,
-                        progressTuple.ParseProgress,
-                        progressTuple.SaveProgress,
-                        cancellationToken
-                    )
-            )
-        };
-        var uploadId = _cache.Get<string>(file.FileName);
-        if (uploadId is null) 
-            return BadRequest("Upload not found");
-
-        await _mediator.Send(uploadCommand, cancellationToken);
-        double progress = (double)(chunkIndex + 1) / totalChunks * 100;
-        await _hubContext.SendProgress(userId, progress, totalChunks, cancellationToken);
-
-        return Ok(new UploadResponse
-        {
-            Filename = file.FileName,
-            DocumentId = uploadId!,
-            ChunkIndex = chunkIndex,
-            ChunkCount = totalChunks,
-            ChunkSize = (int)file.Length,
-            ChunkOffset = chunkIndex * (int)file.Length,
-            ChunkLength = (int)file.Length,
-        });
-    }
-
-    [HttpPost("finalize-upload")]
-    [CommonResponseTypesAttribute]
-    [ProducesResponseType(typeof(FinalizeUploadResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> FinalizeUpload([FromBody] FinalizeUploadRequest request, CancellationToken cancellationToken = default)
-    {
-        if (CurrentUserId is not { } userId) return Unauthorized();
-        var fileName = _cache.Get<string>(request.UploadId);
-        await _hubContext.SendProgress(userId, 100, 100, cancellationToken);
-        _cache.Remove(request.UploadId);
-        if (fileName is not null && fileName is { Length: > 0 }) _cache.Remove(fileName);
-        return Ok(new FinalizeUploadResponse
-        {
-            Filename = fileName,
-            DocumentId = request.UploadId
-        });
     }
 }

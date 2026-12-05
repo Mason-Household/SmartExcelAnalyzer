@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
 using Domain.Persistence.Configuration;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace Persistence.Repositories;
 
@@ -15,11 +14,21 @@ public interface IVectorDbRepository
 {
     Task<string?> SaveDocumentAsync(
         SummarizedExcelData vectorSpreadsheetData, 
+        string userId,
+        string documentId,
         IProgress<(double, double)>? progress = null,
         CancellationToken cancellationToken = default
     );
 
+    /// <summary>True only when this user owns rows stored under this document id.</summary>
+    Task<bool> DocumentExistsAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    );
+
     Task<SummarizedExcelData> QueryVectorDataAsync(
+        string userId,
         string documentId, 
         float[] queryVector, 
         int topRelevantCount = 10, 
@@ -41,8 +50,7 @@ public class VectorRepository(
     ILogger<VectorRepository> _logger,
     ILLMRepository _llmRepository,
     IOptions<LLMServiceOptions> llmOptions,
-    IOptions<DatabaseOptions> databaseOptions,
-    IMemoryCache _cache
+    IOptions<DatabaseOptions> databaseOptions
 ) : IVectorDbRepository
 {
     #region Logging Message Constants
@@ -80,7 +88,9 @@ public class VectorRepository(
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     public async Task<string?> SaveDocumentAsync(
-        SummarizedExcelData? vectorSpreadsheetData = null, 
+        SummarizedExcelData? vectorSpreadsheetData, 
+        string userId,
+        string documentId,
         IProgress<(double, double)>? progress = null, 
         CancellationToken cancellationToken = default
     )
@@ -90,14 +100,17 @@ public class VectorRepository(
             _logger.LogWarning(LOG_NULL_INPUT_DATA);
             return null!;
         }
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
         _logger.LogInformation(LOG_START_SAVE);
-        var documentId = await SaveDocumentDataAsync(
-            vectorSpreadsheetData.FileName,
+        var savedDocumentId = await SaveDocumentDataAsync(
+            userId,
+            documentId,
             vectorSpreadsheetData.Rows ?? [], 
             progress, 
             cancellationToken
         );
-        if (string.IsNullOrWhiteSpace(documentId))
+        if (string.IsNullOrWhiteSpace(savedDocumentId))
         {
             _logger.LogWarning(LOG_FAIL_SAVE_VECTORS);
             return null!;
@@ -105,6 +118,7 @@ public class VectorRepository(
         if (vectorSpreadsheetData.Summary is not null)
         {
             var summarySuccess = await _database.StoreSummaryAsync(
+                userId,
                 documentId, 
                 vectorSpreadsheetData.Summary, 
                 cancellationToken
@@ -129,6 +143,7 @@ public class VectorRepository(
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     public async Task<SummarizedExcelData> QueryVectorDataAsync(
+        string userId,
         string documentId, 
         float[] queryVector, 
         int topRelevantCount = 10, 
@@ -147,6 +162,7 @@ public class VectorRepository(
         }
         _logger.LogInformation(LOG_START_QUERY, documentId);
         var relevantDocuments = await _database.GetRelevantDocumentsAsync(
+            userId,
             documentId, 
             queryVector, 
             topRelevantCount, 
@@ -158,7 +174,7 @@ public class VectorRepository(
             return null!;
         }
         var rows = new ConcurrentBag<ConcurrentDictionary<string, object>>(relevantDocuments);
-        var summary = await _database.GetSummaryAsync(documentId, cancellationToken);
+        var summary = await _database.GetSummaryAsync(userId, documentId, cancellationToken);
         if (summary is null || summary.IsEmpty)
         {
             _logger.LogWarning(LOG_FAIL_QUERY_SUMMARY, documentId);
@@ -175,6 +191,13 @@ public class VectorRepository(
             Summary = summary
         };
     }
+
+    public Task<bool> DocumentExistsAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    ) =>
+        _database.DocumentExistsAsync(userId, documentId, cancellationToken);
     #endregion
 
     #region Private Data Processing Methods
@@ -187,7 +210,8 @@ public class VectorRepository(
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     private async Task<string> SaveDocumentDataAsync(
-        string fileName,
+        string userId,
+        string documentId,
         ConcurrentBag<ConcurrentDictionary<string, object>> rows, 
         IProgress<(double, double)>? progress, 
         CancellationToken cancellationToken = default
@@ -220,7 +244,8 @@ public class VectorRepository(
             embeddingChannel.Reader, 
             progress,
             totalRows,
-            fileName,
+            userId,
+            documentId,
             cancellationToken
         );
         await createBatchesTask;
@@ -303,36 +328,31 @@ public class VectorRepository(
         )> reader,
         IProgress<(double, double)>? progress,
         int totalRows,
-        string fileName,
+        string userId,
+        string documentId,
         CancellationToken cancellationToken = default
     )
     {
         var processedRows = 0;
-        string? documentId = _cache.Get<string?>(fileName);
-        try
+        var savedAny = false;
+        cancellationToken.ThrowIfCancellationRequested();
+        await foreach (var message in reader.ReadAllAsync(cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await foreach (var message in reader.ReadAllAsync(cancellationToken))
-            {
-                documentId = await ProcessChannelMessageAsync(
-                    message, 
-                    progress, 
-                    totalRows, 
-                    processedRows, 
-                    documentId!, 
-                    cancellationToken
-                );
-                processedRows += message.Batch.Count();
-            }
+            savedAny |= await ProcessChannelMessageAsync(
+                message, 
+                progress, 
+                totalRows, 
+                processedRows, 
+                userId,
+                documentId, 
+                cancellationToken
+            );
+            processedRows += message.Batch.Count();
         }
-        finally
-        {
-            // progress?.Report((1, 1));
-        }
-        return documentId ?? string.Empty;
+        return savedAny ? documentId : string.Empty;
     }
 
-    private async Task<string?> ProcessChannelMessageAsync(
+    private async Task<bool> ProcessChannelMessageAsync(
         (   
             IEnumerable<float[]> Embeddings, 
             IEnumerable<ConcurrentDictionary<string, object>> Batch
@@ -340,6 +360,7 @@ public class VectorRepository(
         IProgress<(double, double)>? progress, 
         int totalRows, 
         int processedRows, 
+        string userId,
         string documentId, 
         CancellationToken cancellationToken = default
     )
@@ -356,14 +377,15 @@ public class VectorRepository(
                 batchesToStore, 
                 cancellationToken
             );
-            documentId = await SaveBatchOfRowEmbeddings(
+            var saved = await SaveBatchOfRowEmbeddings(
+                userId,
                 documentId, 
                 batchesToStore, 
                 cancellationToken
             );
             processedRows += message.Batch.Count();
             progress?.Report((1, processedRows / (double)totalRows));
-            return documentId;
+            return saved;
         }
         finally
         {
@@ -400,7 +422,8 @@ public class VectorRepository(
         );
     }
 
-    private async ValueTask<string> SaveBatchOfRowEmbeddings(
+    private async ValueTask<bool> SaveBatchOfRowEmbeddings(
+        string userId,
         string documentId,
         ConcurrentBag<ConcurrentDictionary<string, object>> batchOfRowsToSave, 
         CancellationToken cancellationToken = default
@@ -408,17 +431,17 @@ public class VectorRepository(
     {
         var batchDocumentId = await _database.StoreVectorsAsync(
             batchOfRowsToSave, 
+            userId,
             documentId, 
             cancellationToken
         );
         if (batchDocumentId is null)
         {
             _logger.LogWarning(LOG_FAIL_SAVE_BATCH_FOR_DOCUMENT, documentId);
-            return documentId;
+            return false;
         }
-        if (documentId is null) documentId = batchDocumentId;
-        else if (documentId != batchDocumentId) _logger.LogWarning(LOG_INCONSISTENT_IDS, documentId, batchDocumentId);
-        return documentId;
+        if (documentId != batchDocumentId) _logger.LogWarning(LOG_INCONSISTENT_IDS, documentId, batchDocumentId);
+        return true;
     }
 
     private static Stopwatch Now => Stopwatch.StartNew();

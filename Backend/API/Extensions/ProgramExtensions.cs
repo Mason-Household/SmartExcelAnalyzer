@@ -340,6 +340,24 @@ public static class ProgramExtensions
                 {
                     logger.LogInformation("Collection {CollectionName} already exists", options.Value.CollectionNameTwo);
                 }
+
+                // Every read filters on user_id and document_id. user_id is a tenant
+                // index, Qdrant's recommended layout for many users in one collection.
+                foreach (var collection in new[] { options.Value.CollectionName, options.Value.CollectionNameTwo })
+                {
+                    await qdrantClient.CreatePayloadIndexAsync(
+                        collection,
+                        QdrantDatabaseWrapper.UserIdField,
+                        PayloadSchemaType.Keyword,
+                        new PayloadIndexParams { KeywordIndexParams = new KeywordIndexParams { IsTenant = true } }
+                    );
+                    await qdrantClient.CreatePayloadIndexAsync(
+                        collection,
+                        QdrantDatabaseWrapper.DocumentIdField,
+                        PayloadSchemaType.Keyword
+                    );
+                }
+                logger.LogInformation("Payload indexes on user_id and document_id are in place");
             }
             catch (Exception ex)
             {

@@ -14,6 +14,7 @@ public interface ILLMRepository
     );
 
     Task<QueryAnswer> QueryLLM(
+        string user_id,
         string document_id, 
         string question, 
         CancellationToken cancellationToken = default
@@ -73,13 +74,16 @@ public class LLMRepository(
     /// <returns>
     ///     QueryAnswer. The answer to the question as interpreted by the LLM model
     /// </returns>
-    public async Task<QueryAnswer> QueryLLM(string document_id, string question, CancellationToken cancellationToken = default)
+    public async Task<QueryAnswer> QueryLLM(string user_id, string document_id, string question, CancellationToken cancellationToken = default)
     {
+        // The LLM service refuses queries without an owner and filters every read by it.
+        ArgumentException.ThrowIfNullOrWhiteSpace(user_id);
         var answer = await _queryService.PostAsync(
             QUERY_URL, 
             new 
             {
                 question,
+                user_id,
                 document_id
             },
             cancellationToken

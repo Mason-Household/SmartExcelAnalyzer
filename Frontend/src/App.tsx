@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
 import { Paper, Snackbar, Alert, Box, Button, Typography } from '@mui/material';
+import axios from 'axios';
 import { useAuth } from 'react-oidc-context';
 import { buildLogoutUrl } from './auth/authConfig';
 import { submitQuery, uploadFile } from './services/analysisApi.ts';
@@ -102,7 +103,10 @@ function SmartExcelAnalyzerApp() {
         });
       } catch (error) {
         console.error('Query submission failed:', error);
-        showToast('Query submission failed', 'error');
+        // 404: the document isn't stored under this account (for example, it was
+        // uploaded before per-user storage, or by someone else).
+        const notFound = axios.isAxiosError(error) && error.response?.status === 404;
+        showToast(notFound ? 'That document is not available. Please upload it again.' : 'Query submission failed', 'error');
       }
     }
   };

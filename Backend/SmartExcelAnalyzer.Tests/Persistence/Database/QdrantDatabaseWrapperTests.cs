@@ -57,7 +57,7 @@ public class QdrantDatabaseWrapperTests
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UpdateResult() { Status = UpdateStatus.Completed });
 
-        var result = await Sut.StoreVectorsAsync(rows);
+        var result = await Sut.StoreVectorsAsync(rows, "user-1", "doc-1");
 
         result.Should().NotBeNull();
         result.Should().NotBeEmpty();
@@ -85,7 +85,7 @@ public class QdrantDatabaseWrapperTests
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UpdateResult() { Status = UpdateStatus.Completed });
 
-        var result = await Sut.StoreSummaryAsync(documentId, summary);
+        var result = await Sut.StoreSummaryAsync("user-1", documentId, summary);
 
         result.Should().Be(1);
         _mockClient.Verify(c => c.UpsertAsync(
@@ -112,7 +112,7 @@ public class QdrantDatabaseWrapperTests
             It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Exception("Test exception"));
 
-        var result = await Sut.StoreSummaryAsync(documentId, summary);
+        var result = await Sut.StoreSummaryAsync("user-1", documentId, summary);
 
         result.Should().BeNull();
         _mockLogger.Verify(
@@ -159,7 +159,7 @@ public class QdrantDatabaseWrapperTests
                     It.IsAny<CancellationToken>()))
             .ReturnsAsync(mockSearchResult);
 
-        var result = await Sut.GetRelevantDocumentsAsync(documentId, queryVector, topRelevantCount);
+        var result = await Sut.GetRelevantDocumentsAsync("user-1", documentId, queryVector, topRelevantCount);
 
         result.Should().NotBeEmpty();
         result.Count().Should().Be(3);
@@ -208,7 +208,7 @@ public class QdrantDatabaseWrapperTests
                     It.IsAny<CancellationToken>()))
             .ReturnsAsync(mockSearchResult);
 
-        var result = await Sut.GetSummaryAsync(documentId);
+        var result = await Sut.GetSummaryAsync("user-1", documentId);
 
         result.Should().NotBeEmpty();
         result.Should().ContainKey("key");
@@ -240,7 +240,7 @@ public class QdrantDatabaseWrapperTests
                     It.IsAny<CancellationToken>()))
             .ReturnsAsync(mockSearchResult);
 
-        var result = await Sut.GetSummaryAsync(documentId);
+        var result = await Sut.GetSummaryAsync("user-1", documentId);
 
         result.Should().BeEmpty();
     }
@@ -262,7 +262,7 @@ public class QdrantDatabaseWrapperTests
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Exception("Test exception"));
 
-        var result = await Sut.StoreVectorsAsync(rows);
+        var result = await Sut.StoreVectorsAsync(rows, "user-1", "doc-1");
         result.Should().BeNull();
     }
 
@@ -271,7 +271,7 @@ public class QdrantDatabaseWrapperTests
     {
         var emptyRows = new List<ConcurrentDictionary<string, object>>();
 
-        var result = await Sut.StoreVectorsAsync(emptyRows);
+        var result = await Sut.StoreVectorsAsync(emptyRows, "user-1", "doc-1");
 
         _mockClient.Verify(c => c.UpsertAsync(
             It.IsAny<string>(),
@@ -302,7 +302,7 @@ public class QdrantDatabaseWrapperTests
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UpdateResult() { Status = UpdateStatus.Completed });
 
-        var result = await Sut.StoreVectorsAsync(largeDataSet);
+        var result = await Sut.StoreVectorsAsync(largeDataSet, "user-1", "doc-1");
 
         _mockClient.Verify(c => c.UpsertAsync(
             It.IsAny<string>(),
@@ -334,7 +334,7 @@ public class QdrantDatabaseWrapperTests
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UpdateResult() { Status = UpdateStatus.Completed });
 
-        var result = await Sut.StoreVectorsAsync(dataSet.Rows!);
+        var result = await Sut.StoreVectorsAsync(dataSet.Rows!, "user-1", "doc-1");
 
         result.Should().NotBeNull();
         _mockClient.Verify(c => c.UpsertAsync(
@@ -373,7 +373,7 @@ public class QdrantDatabaseWrapperTests
                     It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
-        var result = await Sut.GetRelevantDocumentsAsync(documentId, queryVector, topRelevantCount);
+        var result = await Sut.GetRelevantDocumentsAsync("user-1", documentId, queryVector, topRelevantCount);
 
         result.Should().BeEmpty();
     }
@@ -410,7 +410,7 @@ public class QdrantDatabaseWrapperTests
             .ThrowsAsync(new Exception("Test exception"));
 
         await Assert.ThrowsAsync<Exception>(() =>
-            Sut.GetRelevantDocumentsAsync(documentId, queryVector, topRelevantCount));
+            Sut.GetRelevantDocumentsAsync("user-1", documentId, queryVector, topRelevantCount));
     }
 
     [Fact]
@@ -441,7 +441,7 @@ public class QdrantDatabaseWrapperTests
                     It.IsAny<CancellationToken>()))
             .ReturnsAsync(mockSearchResult);
 
-        var result = await Sut.GetSummaryAsync(documentId);
+        var result = await Sut.GetSummaryAsync("user-1", documentId);
 
         result.Should().BeEmpty();
     }
@@ -474,7 +474,7 @@ public class QdrantDatabaseWrapperTests
                     It.IsAny<CancellationToken>()))
             .ReturnsAsync(mockSearchResult);
 
-        var result = await Sut.GetSummaryAsync(documentId);
+        var result = await Sut.GetSummaryAsync("user-1", documentId);
 
         result.Should().BeEmpty();
     }

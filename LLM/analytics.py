@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
-from qdrant_client.http import models
+
+from tenancy import owner_filter
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,8 @@ MAX_UNIQUE_VALUES_SCANNED = 1_000
 _CACHE_LIMIT = 8
 
 # Documents are immutable once uploaded, so caching the frame is safe.
-_DF_CACHE: "dict[str, pd.DataFrame]" = {}
+# Keyed by (user_id, document_id), so a cached sheet is only served to its owner.
+_DF_CACHE: "dict[Tuple[str, str], pd.DataFrame]" = {}
 
 
 @dataclass
@@ -44,19 +46,12 @@ class AnalyticResult:
 RAW_ROWS_LIMIT = 1000
 
 
-def load_column_order(client, summary_collection: str, document_id: str) -> List[str]:
+def load_column_order(client, summary_collection: str, user_id: str, document_id: str) -> List[str]:
     """Sheet column order, which the row payloads themselves do not preserve."""
     try:
         points, _ = client.scroll(
             collection_name=summary_collection,
-            scroll_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="document_id",
-                        match=models.MatchValue(value=document_id),
-                    )
-                ]
-            ),
+            scroll_filter=owner_filter(user_id, document_id),
             limit=1,
             with_payload=True,
             with_vectors=False,
@@ -84,26 +79,21 @@ def load_column_order(client, summary_collection: str, document_id: str) -> List
 def load_document_dataframe(
     client,
     collection_name: str,
+    user_id: str,
     document_id: str,
     summary_collection: Optional[str] = None,
 ) -> pd.DataFrame:
-    """Page through every stored row for a document and build a DataFrame."""
-    if document_id in _DF_CACHE:
-        return _DF_CACHE[document_id]
+    """Page through every row this user stored for a document and build a DataFrame."""
+    cache_key = (user_id, document_id)
+    if cache_key in _DF_CACHE:
+        return _DF_CACHE[cache_key]
 
     records: List[Dict[str, Any]] = []
     offset = None
     while True:
         points, offset = client.scroll(
             collection_name=collection_name,
-            scroll_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="document_id",
-                        match=models.MatchValue(value=document_id),
-                    )
-                ]
-            ),
+            scroll_filter=owner_filter(user_id, document_id),
             limit=SCROLL_PAGE_SIZE,
             offset=offset,
             with_payload=True,
@@ -126,7 +116,7 @@ def load_document_dataframe(
     frame = _coerce_numeric(pd.DataFrame(records)) if records else pd.DataFrame()
 
     if not frame.empty and summary_collection:
-        order = load_column_order(client, summary_collection, document_id)
+        order = load_column_order(client, summary_collection, user_id, document_id)
         if order:
             ordered = [c for c in order if c in frame.columns]
             frame = frame[ordered + [c for c in frame.columns if c not in ordered]]
@@ -139,7 +129,7 @@ def load_document_dataframe(
 
     if len(_DF_CACHE) >= _CACHE_LIMIT:
         _DF_CACHE.pop(next(iter(_DF_CACHE)))
-    _DF_CACHE[document_id] = frame
+    _DF_CACHE[cache_key] = frame
     logger.info("Loaded %d rows for document %s", len(frame), document_id)
     return frame
 
@@ -149,11 +139,11 @@ def raw_rows(frame: pd.DataFrame) -> Optional[List[Dict[str, Any]]]:
     return frame.attrs.get("raw_rows")
 
 
-def invalidate_cache(document_id: Optional[str] = None) -> None:
-    if document_id is None:
+def invalidate_cache(user_id: Optional[str] = None, document_id: Optional[str] = None) -> None:
+    if user_id is None:
         _DF_CACHE.clear()
     else:
-        _DF_CACHE.pop(document_id, None)
+        _DF_CACHE.pop((user_id, document_id), None)
 
 
 def _coerce_numeric(frame: pd.DataFrame) -> pd.DataFrame:

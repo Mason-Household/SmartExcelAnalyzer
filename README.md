@@ -43,6 +43,7 @@
     - [Run the whole project with docker compose](#run-the-whole-project-with-docker-compose)
   - [Answer model (Ollama)](#-answer-model-ollama)
   - [Sign-in (Amazon Cognito)](#-sign-in-amazon-cognito)
+  - [Per-user document isolation](#-per-user-document-isolation)
   - [Docker](#-docker)
   - [Testing](#-testing)
   - [Contact](#-contact)
@@ -223,52 +224,39 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 
   ```http
   POST /api/analysis/upload
+  Authorization: Bearer <access token>
   Content-Type: multipart/form-data
   ```
 
-  **Response:**
+  **Response:** the server makes a random document id. Progress arrives on the `/progressHub` SignalR connection, sent only to you.
 
   ```json
-    "123456789012"
-  ```
-
-### 2. Get the Status of an Upload
-
-**Request:**
-
-  ```http
-  GET /api/analysis/index/status/123456789012
-  Content-Type: application/json
-  ```
-
-**Response:**
-
-  ```csharp
   {
-    IsIndexing: true,
-    IndexingDocumentNbr: 10,
-    TotalDocumentCount: 100,
-    Error: string?
+    "filename": "sales.xlsx",
+    "documentId": "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90"
   }
   ```
 
-### 3. Ask a Question
+### 2. Ask a Question
 
 **Request:**
 
   ```http
-  POST /api/analysis/api/query
+  POST /api/analysis/query
+  Authorization: Bearer <access token>
+  Content-Type: application/json
+
   {
     "query": "What are the total sales for Q1 2024?",
-    "documentId": "123456789012"
+    "documentId": "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90"
   }
   ```
 
-**Response:**
+**Response:** `404 Not Found` if the document isn't yours (or doesn't exist); otherwise:
 
   ```csharp
   {
-    DocumentId: "123456789012",
+    DocumentId: "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90",
     Question: "What are the total sales for Q1 2024?",
     Answer: "one... BILLION dollars, Dr. Eveel.",
     RelevantRows: [{}]
@@ -459,7 +447,29 @@ The backend takes the user's id from the token's `sub` claim and never from the 
 
 ### Testing two users locally
 
-Open <http://localhost:81> in a normal window and sign in as `alice`, then in a private window sign in as `bob`. Each window only sees its own upload progress.
+Open <http://localhost:81> in a normal window and sign in as `alice`, then in a private window sign in as `bob`. Each window only sees its own documents and upload progress. Bob asking about Alice's document id gets `404 Not Found`.
+
+## 🔒 Per-user document isolation
+
+One user can never get an answer from another user's spreadsheet. The AI only sees rows the server hands it, so isolation is enforced where rows are read:
+
+- **Every stored row is stamped with its owner.** Uploads write the signed-in user's id (`user_id`) next to the `document_id` on every row and summary in Qdrant. `user_id` has a [tenant index](https://qdrant.tech/documentation/manage-data/multitenancy/), created at startup.
+- **Every read filters on both.** Each search, scroll and count in the backend and the LLM service requires `user_id` and `document_id` to match. There is no read path without a user id; both services refuse the call.
+- **The user id comes only from the sign-in token.** The backend sets it from the token's `sub` claim and ignores any user id in a request. The LLM service is not reachable from outside Docker; only the backend calls it.
+- **Ownership is checked first.** A question about a document the user doesn't own returns `404 Not Found` before any search or model call, the same as for a document that doesn't exist.
+- **Document ids are random**, made by the server, so they can't be guessed.
+
+Documents uploaded before this change have no owner, so nobody can query them. Upload them again.
+
+**Proving it.** The *Cross-user isolation tests* workflow runs on every PR against a real Qdrant. User A stores a sheet with a unique marker; user B, holding A's document id, must get nothing back from the backend's storage path or the LLM service's. To run them locally:
+
+```bash
+docker compose up -d qdrant
+cd Backend && QDRANT_TEST_HOST=localhost QDRANT_TEST_API_KEY=local-1234567890abcdef dotnet test --filter "Category=Isolation"
+cd LLM && QDRANT_URL=http://localhost:6333 QDRANT_API_KEY=local-1234567890abcdef python -m pytest test_isolation.py
+```
+
+Compose publishes Qdrant on `localhost` only (ports 6333 and 6334), and Qdrant requires its API key on every request, so nothing can read it without the key.
 
 ### Using a real Cognito user pool
 
@@ -501,7 +511,9 @@ Running the backend with `dotnet run` uses `Backend/API/appsettings.json`, which
   
 ## ✅ Testing
 
-- Backend tests: Run dotnet test in the ./Backend/ directory.
+- Backend tests: Run dotnet test in the ./Backend/ directory. Tests that need a real Qdrant are skipped unless `QDRANT_TEST_HOST` is set; see [Per-user document isolation](#-per-user-document-isolation).
+  
+- LLM service tests: `cd LLM && python -m pytest test_answering.py test_schemas.py test_isolation.py` (`test_isolation.py` needs `QDRANT_URL`).
   
 - Frontend tests: Run npm test in the ./Frontend/ directory.
   

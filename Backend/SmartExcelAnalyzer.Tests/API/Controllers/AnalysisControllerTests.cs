@@ -10,7 +10,6 @@ using Domain.Persistence.DTOs;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace SmartExcelAnalyzer.Tests.API.Controllers;
 
@@ -18,28 +17,18 @@ public class AnalysisControllerTests
 {
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IProgressHubWrapper> _hubWrapperMock = new();
-    private readonly Mock<IMemoryCache> _cacheMock = new();
     private AnalysisController Sut => CreateController(userId: "alice");
 
     private AnalysisController CreateController(string? userId)
     {
         var claims = userId is null ? Array.Empty<Claim>() : [new Claim("sub", userId)];
-        return new(_mediatorMock.Object, _hubWrapperMock.Object, _cacheMock.Object)
+        return new(_mediatorMock.Object, _hubWrapperMock.Object)
         {
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) }
             }
         };
-    }
-
-    public AnalysisControllerTests()
-    {
-        // IMemoryCache.Set is an extension method over CreateEntry, which returns
-        // null on a bare mock and makes the controller throw.
-        _cacheMock
-            .Setup(c => c.CreateEntry(It.IsAny<object>()))
-            .Returns(Mock.Of<ICacheEntry>());
     }
 
     [Fact]
@@ -101,10 +90,48 @@ public class AnalysisControllerTests
     }
 
     [Fact]
-    public async Task FinalizeUpload_SendsProgressOnlyToSignedInUser()
+    public async Task SubmitQuery_UsesSignedInUser_NotAnythingFromTheRequest()
     {
-        await Sut.FinalizeUpload(new global::API.DTOs.FinalizeUploadRequest { UploadId = "upload1" });
+        var query = new SubmitQuery { Query = "q", DocumentId = "doc1", UserId = "mallory" };
+        SubmitQuery? sent = null;
+        _mediatorMock
+            .Setup(m => m.Send(It.IsAny<SubmitQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<IRequest<QueryAnswer?>, CancellationToken>((q, _) => sent = (SubmitQuery)q)
+            .ReturnsAsync(new QueryAnswer { Answer = "a" });
 
-        _hubWrapperMock.Verify(h => h.SendProgress("alice", 100, 100, It.IsAny<CancellationToken>()), Times.Once);
+        await Sut.SubmitQuery(query);
+
+        sent!.UserId.Should().Be("alice");
+    }
+
+    [Fact]
+    public async Task SubmitQuery_ReturnsNotFound_WhenDocumentIsNotTheUsers()
+    {
+        _mediatorMock
+            .Setup(m => m.Send(It.IsAny<SubmitQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryAnswer?)null);
+
+        var result = await Sut.SubmitQuery(new SubmitQuery { Query = "q", DocumentId = "someone-elses" });
+
+        result.Should().BeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task SubmitQuery_WithoutSignedInUser_ReturnsUnauthorized()
+    {
+        var result = await CreateController(userId: null).SubmitQuery(new SubmitQuery { Query = "q", DocumentId = "d" });
+
+        result.Should().BeOfType<UnauthorizedResult>();
+        _mediatorMock.Verify(m => m.Send(It.IsAny<SubmitQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void SubmitQuery_UserIdIsNeverReadFromJson()
+    {
+        var query = System.Text.Json.JsonSerializer.Deserialize<SubmitQuery>(
+            "{\"query\":\"q\",\"documentId\":\"d\",\"userId\":\"mallory\"}",
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+
+        query!.UserId.Should().BeEmpty();
     }
 }

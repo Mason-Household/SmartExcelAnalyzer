@@ -184,9 +184,12 @@ public static class ProgramExtensions
     {
         if (principal is null) return false;
         if (principal.FindFirst("token_use")?.Value is { } tokenUse && tokenUse != "access") return false;
-        return principal.FindFirst("client_id")?.Value == clientId
-            || principal.FindFirst("azp")?.Value == clientId
-            || principal.FindAll("aud").Any(c => c.Value == clientId);
+        // A token that names its client (client_id in Cognito access tokens, azp elsewhere) must name
+        // this app; "aud" is only consulted when neither is present, so a matching audience can't
+        // override a different client.
+        var clientClaims = principal.FindAll(c => c.Type is "client_id" or "azp").ToList();
+        if (clientClaims.Count > 0) return clientClaims.All(c => c.Value == clientId);
+        return principal.FindAll("aud").Any(c => c.Value == clientId);
     }
 
     public static WebApplicationBuilder ConfigureDatabase(this WebApplicationBuilder builder)

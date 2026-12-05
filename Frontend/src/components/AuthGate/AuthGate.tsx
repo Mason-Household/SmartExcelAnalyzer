@@ -1,10 +1,21 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useAuth } from 'react-oidc-context';
 import { Box, Button, CircularProgress, Paper, Typography } from '@mui/material';
 
 /** Shows the app only to signed-in users; everyone else gets a sign-in screen. */
 const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const auth = useAuth();
+
+  // If silent renewal fails, the library still reports the user as signed in after the
+  // access token expires. Drop the expired user so the gate offers sign-in again
+  // instead of showing an app whose API calls all return 401.
+  useEffect(() => {
+    return auth.events.addAccessTokenExpired(() => {
+      void auth.removeUser();
+    });
+  }, [auth.events, auth.removeUser]);
+
+  const hasValidSession = auth.isAuthenticated && !auth.user?.expired;
 
   if (auth.isLoading || auth.activeNavigator) {
     return (
@@ -14,7 +25,7 @@ const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     );
   }
 
-  if (auth.isAuthenticated) return <>{children}</>;
+  if (hasValidSession) return <>{children}</>;
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

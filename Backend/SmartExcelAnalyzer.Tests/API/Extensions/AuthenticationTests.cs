@@ -47,6 +47,61 @@ public class AuthenticationTests
     }
 
     [Fact]
+    public void IsTokenForClient_RejectsOtherClientEvenWhenAudienceMatches()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("azp", "another-app"),
+            new Claim("aud", ClientId),
+        ]));
+
+        ProgramExtensions.IsTokenForClient(principal, ClientId).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ConfigureAuthentication_FallbackPolicy_ProtectsEndpointsWithoutMetadata()
+    {
+        await using var app = await StartAppWithConfigureAuthenticationAsync();
+        var client = app.GetTestClient();
+
+        (await client.GetAsync("/plain")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.GetAsync("/health")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        client.DefaultRequestHeaders.Authorization = new("Bearer", CreateToken(sub: "alice", azp: ClientId));
+        var response = await client.GetAsync("/plain");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Be("alice");
+    }
+
+    private static async Task<WebApplication> StartAppWithConfigureAuthenticationAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Auth:Authority"] = Issuer,
+            ["Auth:MetadataAddress"] = "",
+            ["Auth:ClientId"] = ClientId,
+        });
+        builder.ConfigureAuthentication();
+        builder.Services.AddHealthChecks();
+        builder.Services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+        {
+            var configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
+            configuration.SigningKeys.Add(SigningKey);
+            options.Configuration = configuration;
+        });
+        var app = builder.Build();
+        app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        // No RequireAuthorization here: only the fallback policy protects this endpoint.
+        app.MapGet("/plain", (HttpContext context) => UserIdentity.GetUserId(context.User));
+        app.MapHealthChecks("/health").AllowAnonymous();
+        await app.StartAsync();
+        return app;
+    }
+
+    [Fact]
     public void IsTokenForClient_RejectsCognitoIdTokens()
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity([

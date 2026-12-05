@@ -12,7 +12,10 @@ const authState = (overrides: object) => ({
   isAuthenticated: false,
   activeNavigator: undefined,
   error: undefined,
+  user: undefined,
   signinRedirect: jest.fn().mockResolvedValue(undefined),
+  removeUser: jest.fn().mockResolvedValue(undefined),
+  events: { addAccessTokenExpired: jest.fn(() => jest.fn()) },
   ...overrides,
 });
 
@@ -42,5 +45,21 @@ describe('AuthGate', () => {
     mockUseAuth.mockReturnValue(authState({ isLoading: true }));
     render(<AuthGate><div>the app</div></AuthGate>);
     expect(screen.getByLabelText('Signing in')).toBeInTheDocument();
+  });
+
+  it('offers sign-in again when the session has expired', () => {
+    mockUseAuth.mockReturnValue(authState({ isAuthenticated: true, user: { expired: true } }));
+    render(<AuthGate><div>the app</div></AuthGate>);
+    expect(screen.queryByText('the app')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
+  it('clears the user when the access token expires', () => {
+    const state = authState({ isAuthenticated: true, user: { expired: false } });
+    mockUseAuth.mockReturnValue(state);
+    render(<AuthGate><div>the app</div></AuthGate>);
+    const onExpired = (state.events.addAccessTokenExpired as jest.Mock).mock.calls[0][0];
+    onExpired();
+    expect(state.removeUser).toHaveBeenCalled();
   });
 });

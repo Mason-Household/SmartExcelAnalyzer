@@ -47,6 +47,9 @@ export const uploadFile = async (file: File): Promise<string> => {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+      // Computing embeddings for a large sheet can take minutes. The backend stops
+      // processing when the request is aborted, so don't apply the default 30s timeout.
+      timeout: 0,
     });
 
     return response.data.documentId;

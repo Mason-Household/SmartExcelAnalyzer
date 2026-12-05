@@ -173,6 +173,17 @@ public class QdrantDatabaseWrapper(
         return count > 0;
     }
 
+    public async Task DeleteDocumentAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var filter = OwnedBy(userId, documentId);
+        await _client.DeleteAsync(DocumentCollectionName, filter, cancellationToken: cancellationToken);
+        await _client.DeleteAsync(SummaryCollectionName, OwnedBy(userId, documentId), cancellationToken: cancellationToken);
+    }
+
     /// <summary>
     /// Simple lookup for the summary
     /// </summary>
@@ -207,7 +218,7 @@ public class QdrantDatabaseWrapper(
     /// The only filter reads use: the owner and the document must both match, so a
     /// document id on its own never reaches another user's rows.
     /// </summary>
-    internal static Filter OwnedBy(string userId, string documentId)
+    public static Filter OwnedBy(string userId, string documentId)
     {
         RequireOwner(userId, documentId);
         return MatchKeyword(UserIdField, userId) & MatchKeyword(DocumentIdField, documentId);
@@ -334,6 +345,13 @@ public interface IQdrantClient
         bool exact = true,
         CancellationToken cancellationToken = default
     );
+
+    Task<UpdateResult> DeleteAsync(
+        string collectionName,
+        Filter filter,
+        bool wait = true,
+        CancellationToken cancellationToken = default
+    );
 }
 
 [ExcludeFromCodeCoverage]
@@ -402,4 +420,12 @@ public class QdrantClientWrapper(
         CancellationToken cancellationToken = default
     ) =>
         _client.CountAsync(collectionName, filter, exact, cancellationToken: cancellationToken);
+
+    public Task<UpdateResult> DeleteAsync(
+        string collectionName,
+        Filter filter,
+        bool wait = true,
+        CancellationToken cancellationToken = default
+    ) =>
+        _client.DeleteAsync(collectionName, filter, wait, cancellationToken: cancellationToken);
 }

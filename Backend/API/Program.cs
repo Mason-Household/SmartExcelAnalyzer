@@ -14,6 +14,7 @@ public class Program
     {
         var app = ConfigureSmartExcelAnalyzerProgram(args);
         app = app.ConfigureCollections().Result;
+        app = app.MigrateDocumentStore().Result;
         app.Run();
     }
 }

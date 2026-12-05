@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Text;
 using Qdrant.Client;
 using API.Properties;
@@ -32,6 +33,7 @@ public static class ProgramExtensions
         .ConfigureMediatR()
         .ConfigureSwagger()
         .ConfigureDatabase()
+        .ConfigureDocumentStore()
         .ConfigureServices()
         .ConfigureApiAccess()
         .ConfigureAuthentication()
@@ -299,6 +301,44 @@ public static class ProgramExtensions
         return builder;
     }
 
+    /// <summary>
+    /// Postgres holds who owns which document. Requires ConnectionStrings:Documents.
+    /// </summary>
+    public static WebApplicationBuilder ConfigureDocumentStore(this WebApplicationBuilder builder)
+    {
+        var connectionString = builder.Configuration.GetConnectionString(ConfigurationConstants.DocumentsConnectionName);
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new InvalidOperationException(ConfigurationConstants.ValidationMessages.DocumentsConnectionValidation);
+        builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddScoped<IDocumentStore, DocumentStore>();
+        return builder;
+    }
+
+    /// <summary>
+    /// Applies pending EF Core migrations, retrying while Postgres starts up.
+    /// </summary>
+    [ExcludeFromCodeCoverage]
+    public static async Task<WebApplication> MigrateDocumentStore(this WebApplication app)
+    {
+        var logger = app.Services.GetRequiredService<ILogger<Program>>();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var scope = app.Services.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+                logger.LogInformation("Document store schema is up to date");
+                return app;
+            }
+            catch (Exception ex) when (attempt < 20)
+            {
+                logger.LogWarning("Postgres not ready (attempt {Attempt}): {Message}", attempt, ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(3));
+            }
+        }
+    }
+
     public static async Task<WebApplication> ConfigureCollections(this WebApplication app)
     {
         using (var scope = app.Services.CreateScope())
@@ -441,6 +481,7 @@ public static class ProgramExtensions
         ];
         public const string HealthCheckEndpoint = "/health";
         public const string DefaultClientName = "DefaultClient";
+        public const string DocumentsConnectionName = "Documents";
         public const string AppSettingsJson = "appsettings.json";
         public const string ProgressHubEndpoint = "/progressHub";
         public const string FrontendUrl = "http://localhost:3000";
@@ -455,6 +496,7 @@ public static class ProgramExtensions
         ];
         public static class ValidationMessages
         {
+            public const string DocumentsConnectionValidation = "The document store is not configured. Set ConnectionStrings__Documents to a Postgres connection string (see README).";
             public const string QdrantPortValidation = "Qdrant Port must be set.";
             public const string AuthValidation = "Sign-in is not configured. Set Auth__Authority and Auth__ClientId (see README: Sign-in).";
             public const string QdrantApiKeyValidation = "Qdrant API Key must be set.";

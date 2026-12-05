@@ -3,7 +3,11 @@ using Qdrant.Client;
 using FluentAssertions;
 using Qdrant.Client.Grpc;
 using Application.Queries;
+using Application.Commands;
+using Application.Services;
+using Persistence.Hubs;
 using Persistence.Database;
+using SmartExcelAnalyzer.Tests.TestUtilities;
 using Domain.Persistence.DTOs;
 using Persistence.Repositories;
 using Microsoft.Extensions.Logging;
@@ -111,18 +115,47 @@ public sealed class CrossUserIsolationTests : IAsyncLifetime
         bobRows.SelectMany(r => r.Values).Select(v => v.ToString()).Should().NotContain(Marker);
     }
 
+    /// <summary>
+    /// The whole backend flow, through the real handlers: Alice uploads a real
+    /// workbook; Bob can't ask about it, list it or delete it; Alice can delete it,
+    /// and then no row of it is left in Qdrant.
+    /// </summary>
     [QdrantFact]
-    public async Task OtherUser_QuestionAboutAnotherUsersDocument_NeverReachesTheModel()
+    public async Task UploadQueryListDelete_AreAllScopedToTheOwner()
     {
-        var aliceDoc = Guid.NewGuid().ToString();
-        await Upload("alice", aliceDoc, Marker);
-        var handler = new SubmitQueryHandler(_llm.Object, Mock.Of<ILogger<SubmitQueryHandler>>(), _repository);
+        var store = new DocumentStore(TestDocumentStore.CreateInMemoryContext(), TimeProvider.System);
+        var upload = new UploadFileCommandHandler(
+            new ExcelFileService(), _repository, Mock.Of<ILogger<UploadFileCommandHandler>>(), Mock.Of<IProgressHubWrapper>(), store);
+        var ask = new SubmitQueryHandler(_llm.Object, Mock.Of<ILogger<SubmitQueryHandler>>(), _repository, store);
+        var delete = new DeleteDocumentHandler(store, _repository, Mock.Of<ILogger<DeleteDocumentHandler>>());
+        var list = new ListDocumentsHandler(store);
+        _llm
+            .Setup(l => l.QueryLLM("alice", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new QueryAnswer { Answer = "ok" });
 
-        var answer = await handler.Handle(
-            new SubmitQuery { UserId = "bob", DocumentId = aliceDoc, Query = $"What is {Marker}?", RelevantRowsCount = 10 },
+        var aliceDoc = await upload.Handle(
+            new UploadFileCommand { File = TestWorkbook.WithNames("alice.xlsx", Marker, "row two"), UserId = "alice" },
             CancellationToken.None);
+        aliceDoc.Should().NotBeNullOrEmpty();
+        var aliceDocId = Guid.Parse(aliceDoc!);
 
-        answer.Should().BeNull();
-        _llm.Verify(l => l.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        // Bob can't ask about it, see it, or delete it; the model is never called for him.
+        (await ask.Handle(new SubmitQuery { UserId = "bob", DocumentId = aliceDoc!, Query = $"What is {Marker}?", RelevantRowsCount = 10 }, CancellationToken.None))
+            .Should().BeNull();
+        _llm.Verify(l => l.QueryLLM("bob", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await list.Handle(new ListDocuments("bob"), CancellationToken.None)).Should().BeEmpty();
+        (await delete.Handle(new DeleteDocument("bob", aliceDocId), CancellationToken.None)).Should().BeFalse();
+        (await _database.DocumentExistsAsync("alice", aliceDoc!)).Should().BeTrue("Bob's delete must not touch Alice's rows");
+
+        // Alice can.
+        (await ask.Handle(new SubmitQuery { UserId = "alice", DocumentId = aliceDoc!, Query = "q" }, CancellationToken.None))
+            .Should().NotBeNull();
+        (await list.Handle(new ListDocuments("alice"), CancellationToken.None))
+            .Should().ContainSingle(d => d.Id == aliceDocId && d.FileName == "alice.xlsx" && d.RowCount == 2);
+        (await delete.Handle(new DeleteDocument("alice", aliceDocId), CancellationToken.None)).Should().BeTrue();
+
+        (await _database.DocumentExistsAsync("alice", aliceDoc!)).Should().BeFalse();
+        (await _qdrant!.CountAsync(_summaries, QdrantDatabaseWrapper.OwnedBy("alice", aliceDoc!))).Should().Be(0);
+        (await list.Handle(new ListDocuments("alice"), CancellationToken.None)).Should().BeEmpty();
     }
 }

@@ -119,6 +119,7 @@ This project aims to transform the way users interact with spreadsheet data by p
 
 - **Database**:
   - ![Qdrant](https://img.shields.io/badge/Qdrant-F24E1E?style=for-the-badge&logo=vector&logoColor=white) [Qdrant Vector Database](https://try.qdrant.tech/high-performance-vector-search?utm_source=google&utm_medium=cpc&utm_campaign=21518712216&utm_content=163351119817&utm_term=qdrant%20vector%20database&hsa_acc=6907203950&hsa_cam=21518712216&hsa_grp=163351119817&hsa_ad=707722911577&hsa_src=g&hsa_tgt=kwd-2240456171437&hsa_kw=qdrant%20vector%20database&hsa_mt=e&hsa_net=adwords&hsa_ver=3&gad_source=1&gclid=CjwKCAjw1NK4BhAwEiwAVUHPUDZxy5-yERXvEGdq-Q58x1xzDrpdB3rj1norGq_P6JDlU9vI3yXnyhoCTIoQAvD_BwE)
+  - ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white) [PostgreSQL](https://www.postgresql.org/) (who owns each document)
 
 - **LLM Services**:
   - ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white) [PyTorch](https://pytorch.org/)
@@ -263,6 +264,33 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
   }
   ```
 
+### 3. List and Delete Your Documents
+
+  ```http
+  GET /api/analysis/documents
+  Authorization: Bearer <access token>
+  ```
+
+  Returns only your documents, newest first:
+
+  ```json
+  [
+    {
+      "id": "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90",
+      "fileName": "sales.xlsx",
+      "rowCount": 1250,
+      "createdAt": "2026-12-05T23:24:39.868664+00:00"
+    }
+  ]
+  ```
+
+  ```http
+  DELETE /api/analysis/documents/3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90
+  Authorization: Bearer <access token>
+  ```
+
+  `204 No Content` once its rows are gone; `404 Not Found` if it isn't yours (or doesn't exist).
+
 </details>
 
 --------------------------------------------------------------------------------------
@@ -302,6 +330,8 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
   cd Backend
   dotnet restore
   ```
+
+  Running the backend outside Docker also needs Qdrant and Postgres: `docker compose up -d qdrant postgres`. The defaults in `appsettings.json` point at both on `localhost`.
 
 ## Frontend Setup
 
@@ -458,18 +488,21 @@ One user can never get an answer from another user's spreadsheet. The AI only se
 - **The user id comes only from the sign-in token.** The backend sets it from the token's `sub` claim and ignores any user id in a request. The LLM service is not reachable from outside Docker; only the backend calls it.
 - **Ownership is checked first.** A question about a document the user doesn't own returns `404 Not Found` before any search or model call, the same as for a document that doesn't exist.
 - **Document ids are random**, made by the server, so they can't be guessed.
+- **Who owns what is recorded in Postgres.** Each upload adds a row (`id`, `user_id`, `file_name`, `row_count`, `created_at`) to the `documents` table, and every question, list and delete checks it first. The backend creates the table on startup (EF Core migrations in `Backend/Persistence/Migrations`). Deleting a document removes its rows from Qdrant, then its record.
 
-Documents uploaded before this change have no owner, so nobody can query them. Upload them again.
+Documents uploaded before this change have no owner record, so they don't appear in your list and nobody can query them. Upload them again.
 
-**Proving it.** The *Cross-user isolation tests* workflow runs on every PR against a real Qdrant. User A stores a sheet with a unique marker; user B, holding A's document id, must get nothing back from the backend's storage path or the LLM service's. To run them locally:
+**Proving it.** The *Cross-user isolation tests* workflow runs on every PR against a real Qdrant and a real Postgres. User A uploads a sheet with a unique marker; user B, holding A's document id, can't ask about it, see it in a list, or delete it, through the backend or the LLM service. To run them locally:
 
 ```bash
-docker compose up -d qdrant
-cd Backend && QDRANT_TEST_HOST=localhost QDRANT_TEST_API_KEY=local-1234567890abcdef dotnet test --filter "Category=Isolation"
+docker compose up -d qdrant postgres
+cd Backend && QDRANT_TEST_HOST=localhost QDRANT_TEST_API_KEY=local-1234567890abcdef \
+  POSTGRES_TEST_CONNECTION="Host=localhost;Database=smartexcel;Username=smartexcel;Password=local-dev-password" \
+  dotnet test --filter "Category=Isolation|FullyQualifiedName~DocumentStoreTests"
 cd LLM && QDRANT_URL=http://localhost:6333 QDRANT_API_KEY=local-1234567890abcdef python -m pytest test_isolation.py
 ```
 
-Compose publishes Qdrant on `localhost` only (ports 6333 and 6334), and Qdrant requires its API key on every request, so nothing can read it without the key.
+Compose publishes Qdrant (ports 6333 and 6334) and Postgres (port 5432) on `localhost` only. Qdrant requires its API key on every request; the local Postgres password is `local-dev-password`, for local use only. The backend reads the Postgres connection from `ConnectionStrings__Documents`.
 
 ### Using a real Cognito user pool
 
@@ -511,7 +544,7 @@ Running the backend with `dotnet run` uses `Backend/API/appsettings.json`, which
   
 ## ✅ Testing
 
-- Backend tests: Run dotnet test in the ./Backend/ directory. Tests that need a real Qdrant are skipped unless `QDRANT_TEST_HOST` is set; see [Per-user document isolation](#-per-user-document-isolation).
+- Backend tests: Run dotnet test in the ./Backend/ directory. Tests that need a real Qdrant or Postgres are skipped unless `QDRANT_TEST_HOST` or `POSTGRES_TEST_CONNECTION` is set; see [Per-user document isolation](#-per-user-document-isolation).
   
 - LLM service tests: `cd LLM && python -m pytest test_answering.py test_schemas.py test_isolation.py` (`test_isolation.py` needs `QDRANT_URL`).
   

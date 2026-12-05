@@ -134,4 +134,44 @@ public class AnalysisControllerTests
 
         query!.UserId.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task ListDocuments_SendsTheTokensUser()
+    {
+        IReadOnlyList<DocumentSummary> docs = [new(Guid.NewGuid(), "a.xlsx", 2, DateTimeOffset.UnixEpoch)];
+        _mediatorMock
+            .Setup(m => m.Send(new ListDocuments("alice"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(docs);
+
+        var result = await Sut.ListDocuments();
+
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeSameAs(docs);
+    }
+
+    [Fact]
+    public async Task ListDocuments_WithoutSignedInUser_ReturnsUnauthorized()
+    {
+        (await CreateController(userId: null).ListDocuments()).Should().BeOfType<UnauthorizedResult>();
+        _mediatorMock.Verify(m => m.Send(It.IsAny<ListDocuments>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, typeof(NoContentResult))]
+    [InlineData(false, typeof(NotFoundObjectResult))]
+    public async Task DeleteDocument_MapsResult(bool deleted, Type expected)
+    {
+        var id = Guid.NewGuid();
+        _mediatorMock
+            .Setup(m => m.Send(new DeleteDocument("alice", id), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(deleted);
+
+        (await Sut.DeleteDocument(id)).Should().BeOfType(expected);
+    }
+
+    [Fact]
+    public async Task DeleteDocument_WithoutSignedInUser_ReturnsUnauthorized()
+    {
+        (await CreateController(userId: null).DeleteDocument(Guid.NewGuid())).Should().BeOfType<UnauthorizedResult>();
+        _mediatorMock.Verify(m => m.Send(It.IsAny<DeleteDocument>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

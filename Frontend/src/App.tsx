@@ -4,7 +4,7 @@ import { Paper, Snackbar, Alert, Box, Button, Typography } from '@mui/material';
 import axios from 'axios';
 import { useAuth } from 'react-oidc-context';
 import { buildLogoutUrl } from './auth/authConfig';
-import { submitQuery, uploadFile } from './services/analysisApi.ts';
+import { deleteDocument, listDocuments, submitQuery, uploadFile } from './services/analysisApi.ts';
 import DocumentList from './components/DocumentList/DocumentList';
 import FileUpload from './components/FileUpload/FileUpload';
 import QueryForm from './components/QueryForm/QueryForm';
@@ -74,14 +74,54 @@ function SmartExcelAnalyzerApp() {
   const [selectedDocument, setSelectedDocument] = useState<Document | null>(null);
   const [toastSeverity, setToastSeverity] = useState<'success' | 'error'>('success');
 
+  // The list comes from the server, so it survives a refresh and follows the account.
+  const signedInUserId = profile?.sub;
+  useEffect(() => {
+    if (!signedInUserId) return;
+    let cancelled = false;
+    listDocuments()
+      .then((docs) => { if (!cancelled) setDocuments(docs); })
+      .catch((error) => {
+        console.error('Loading documents failed:', error);
+        if (!cancelled) showToast('Could not load your documents', 'error');
+      });
+    return () => { cancelled = true; };
+  }, [signedInUserId]);
+
   const handleFileUpload = async (file: File) => {
     try {
       const res = await uploadFile(file);
-      setDocuments([...documents, { id: res, name: file.name }]);
+      setDocuments((current) => [{ id: res, name: file.name }, ...current]);
       showToast('File uploaded successfully', 'success');
+      // Pick up the stored row count and upload time.
+      listDocuments().then(setDocuments).catch(() => undefined);
     } catch (error) {
       console.error('File upload failed:', error);
       showToast('File upload failed', 'error');
+    }
+  };
+
+  const removeFromList = (documentId: string) => {
+    setDocuments((current) => current.filter((d) => d.id !== documentId));
+    if (selectedDocument?.id === documentId) {
+      setSelectedDocument(null);
+      setQueryResult(null);
+    }
+  };
+
+  const handleDocumentDelete = async (document: Document) => {
+    if (!window.confirm(`Delete "${document.name}"? This removes it from your account.`)) return;
+    try {
+      await deleteDocument(document.id);
+      removeFromList(document.id);
+      showToast('Document deleted', 'success');
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 404) {
+        removeFromList(document.id);
+        return;
+      }
+      console.error('Delete failed:', error);
+      showToast('Could not delete the document', 'error');
     }
   };
 
@@ -106,6 +146,7 @@ function SmartExcelAnalyzerApp() {
         // 404: the document isn't stored under this account (for example, it was
         // uploaded before per-user storage, or by someone else).
         const notFound = axios.isAxiosError(error) && error.response?.status === 404;
+        if (notFound) removeFromList(selectedDocument.id);
         showToast(notFound ? 'That document is not available. Please upload it again.' : 'Query submission failed', 'error');
       }
     }
@@ -196,6 +237,7 @@ function SmartExcelAnalyzerApp() {
                 documents={documents}
                 selectedDocument={selectedDocument}
                 onSelectDocument={handleDocumentSelect}
+                onDeleteDocument={handleDocumentDelete}
               />
             </Box>
             <Box 

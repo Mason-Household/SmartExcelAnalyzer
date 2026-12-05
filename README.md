@@ -398,6 +398,8 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
       docker compose up --build -d
       ```
 
+      The first start downloads the AI models (several GB), so the backend waits until `llm-service` reports healthy. Check progress with `docker compose ps` or `docker logs llm-service`.
+
   2. Scale up the llm-service:
 
       ```powershell

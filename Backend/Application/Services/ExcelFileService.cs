@@ -145,22 +145,34 @@ public class ExcelFileService : IExcelFileService
     }
 
     /// <summary>
-    /// The first populated row is the header only when every filled cell is text.
-    /// A sheet whose first row already contains numbers or dates has no header,
-    /// so -1 is returned and generated column names are used instead.
+    /// Finds the header row. Title rows above the table (such as a single
+    /// "Sales Report" cell) are skipped: a header has to fill at least half as
+    /// many cells as the widest of the first rows. The header is then the first
+    /// such row whose filled cells are all text. If that row already holds
+    /// numbers or dates, the sheet has no header, so -1 is returned and
+    /// generated column names are used instead.
     /// </summary>
     private static int FindHeaderRowIndex(DataTable raw)
     {
-        for (var rowIndex = 0; rowIndex < raw.Rows.Count; rowIndex++)
+        const int rowsToInspect = 25;
+        var populatedRows = new List<(int Index, object[] Cells)>();
+        for (var rowIndex = 0; rowIndex < raw.Rows.Count && populatedRows.Count < rowsToInspect; rowIndex++)
         {
             var populated = Enumerable
                 .Range(0, raw.Columns.Count)
                 .Select(c => raw.Rows[rowIndex][c])
                 .Where(value => !string.IsNullOrWhiteSpace(CellText(value)))
                 .ToArray();
+            if (populated.Length > 0) populatedRows.Add((rowIndex, populated));
+        }
+        if (populatedRows.Count is 0) return -1;
 
-            if (populated.Length is 0) continue;
-            return populated.All(value => value is string) ? rowIndex : -1;
+        var width = populatedRows.Max(r => r.Cells.Length);
+        var minimumHeaderWidth = width <= 1 ? 1 : Math.Max(2, (width + 1) / 2);
+        foreach (var (index, cells) in populatedRows)
+        {
+            if (cells.Length < minimumHeaderWidth) continue;
+            return cells.All(value => value is string) ? index : -1;
         }
         return -1;
     }

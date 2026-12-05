@@ -3,6 +3,7 @@ using FluentValidation;
 using Domain.Persistence.DTOs;
 using Persistence.Repositories;
 using Microsoft.Extensions.Logging;
+using System.Text.Json.Serialization;
 using System.ComponentModel.DataAnnotations;
 
 namespace Application.Queries;
@@ -14,12 +15,19 @@ public class SubmitQuery : IRequest<QueryAnswer?>
     [Required]
     public required string DocumentId { get; set; }
     public int? RelevantRowsCount { get; set; } = null;
+    /// <summary>
+    /// The signed-in user. Set by the controller from the verified token; never
+    /// read from the request body, so a caller can't ask as someone else.
+    /// </summary>
+    [JsonIgnore]
+    public string UserId { get; set; } = string.Empty;
 }
 
 public class SubmitQueryValidator : AbstractValidator<SubmitQuery>
 {
     public SubmitQueryValidator()
     {
+        RuleFor(x => x.UserId).NotEmpty().WithMessage("UserId is required.");
         RuleFor(x => x.Query).NotNull().WithMessage("Query is required.");
         RuleFor(x => x.Query).NotEmpty().WithMessage("Query is required.");
         RuleFor(x => x.DocumentId).NotNull().WithMessage("DocumentId is required.");
@@ -51,6 +59,7 @@ public class SubmitQueryHandler(
 ) : IRequestHandler<SubmitQuery, QueryAnswer?>
 {
     #region Log Message Constants
+    private const string LogDocumentNotFound = "Document {DocumentId} was not found for the signed-in user.";
     private const string LogComputingEmbedding = "Computing embedding for query {Query}.";
     private const string LogQueryLLMSuccess = "Query {Query} was successful. Answer: {Answer}";
     private const string LogFailedToComputeEmbedding = "Failed to compute embedding for query {Query}.";
@@ -77,6 +86,15 @@ public class SubmitQueryHandler(
         CancellationToken cancellationToken = default
     ) 
     {
+        // Ownership is checked before any search or model call: a document id
+        // that belongs to someone else looks exactly like one that doesn't exist.
+        if (string.IsNullOrWhiteSpace(request.UserId) ||
+            !await _vectorDbRepository.DocumentExistsAsync(request.UserId, request.DocumentId, cancellationToken))
+        {
+            _logger.LogWarning(LogDocumentNotFound, request.DocumentId);
+            return null;
+        }
+
         var result = await QueryLLMAsync(request, cancellationToken);
 
         if (result is null) 
@@ -106,6 +124,7 @@ public class SubmitQueryHandler(
     {
         _logger.LogInformation(LogQueryingLLM, request.Query, request.DocumentId);
         var result = await _llmRepository.QueryLLM(
+            user_id: request.UserId,
             document_id: request.DocumentId, 
             question: request.Query, 
             cancellationToken
@@ -141,6 +160,7 @@ public class SubmitQueryHandler(
         _logger.LogInformation(LogQueryingVectorDb, request.Query, request.DocumentId);
         var vectorResponse = await _vectorDbRepository.QueryVectorDataAsync(
             queryVector: embedding,
+            userId: request.UserId,
             documentId: request.DocumentId,
             cancellationToken: cancellationToken,
             topRelevantCount: (int)request.RelevantRowsCount!

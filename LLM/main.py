@@ -7,8 +7,8 @@ import requests
 from enum import Enum
 from typing import Callable, List, Optional
 from pydantic import BaseModel
+from schemas import Query, QueryResponse
 from transformers import pipeline
-from qdrant_client.http import models
 from qdrant_client import QdrantClient
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -16,6 +16,7 @@ from transformers import AutoTokenizer, AutoModel
 from urllib3.exceptions import InsecureRequestWarning
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from tenancy import owner_filter
 from answering import (
     ANSWER_MODEL,
     answer_with_ollama,
@@ -52,16 +53,6 @@ class EnvironmentVariables(str, Enum):
     EMBEDDING_MODEL = "EMBEDDING_MODEL"
     QDRANT_USE_HTTPS = "QDRANT_USE_HTTPS"
     TEXT_GENERATION_MODEL = "TEXT_GENERATION_MODEL"
-
-class Query(BaseModel):
-    document_id: str
-    question: str
-
-class QueryResponse(Query): 
-    answer: str
-    relevantRows: list
-    # Row payloads are unordered maps, so the sheet's column order is sent alongside.
-    columns: List[str] = []
 
 class ComputeEmbedding(BaseModel):
     text: str
@@ -168,15 +159,11 @@ async def process_query(query: Query) -> QueryResponse:
         # Aggregate questions need every row, not the ten most similar ones, so
         # try to compute an exact answer before falling back to retrieval.
         frame = load_document_dataframe(
-            qdrant_client, DOCUMENT_COLLECTION, query.document_id, SUMMARY_COLLECTION
+            qdrant_client, DOCUMENT_COLLECTION, query.user_id, query.document_id, SUMMARY_COLLECTION
         )
         if frame.empty:
-            return QueryResponse(
-                answer="No rows are stored for this document. Try re-uploading the file.",
-                question=query.question,
-                document_id=query.document_id,
-                relevantRows=[]
-            )
+            # Same answer for another user's document as for a missing one.
+            raise HTTPException(status_code=404, detail="Document not found")
 
         computed = answer_with_pandas(query.question, frame)
         if computed is not None:
@@ -200,14 +187,7 @@ async def process_query(query: Query) -> QueryResponse:
             search_result = qdrant_client.search(
                 collection_name=DOCUMENT_COLLECTION,
                 query_vector=question_embedding,
-                query_filter=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="document_id",
-                            match=models.MatchValue(value=query.document_id)
-                        )
-                    ]
-                ),
+                query_filter=owner_filter(query.user_id, query.document_id),
                 limit=10
             )
             relevant_rows = [json.loads(hit.payload["content"]) for hit in search_result]
@@ -261,6 +241,8 @@ async def process_query(query: Query) -> QueryResponse:
             relevantRows=relevant_rows,
             columns=list(frame.columns)
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error processing query: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

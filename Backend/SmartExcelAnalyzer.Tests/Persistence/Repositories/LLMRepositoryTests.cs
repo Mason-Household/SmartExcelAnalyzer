@@ -34,7 +34,7 @@ public class LLMRepositoryTests
         _queryServiceMock.Setup(q => q.PostAsync(It.Is<string>(y => y == $"{url}/query"), It.IsAny<object>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(expectedAnswer);
 
-        var result = await Sut.QueryLLM(document_id, question);
+        var result = await Sut.QueryLLM("user-1", document_id, question);
 
         result.Should().BeEquivalentTo(expectedAnswer);
         _queryServiceMock.Verify(q => q.PostAsync(

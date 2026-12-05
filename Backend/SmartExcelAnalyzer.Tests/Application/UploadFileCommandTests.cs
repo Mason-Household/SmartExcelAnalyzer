@@ -34,7 +34,7 @@ public class UploadFileCommandTests
         {
             var fileMock = new Mock<IFormFile>();
             fileMock.Setup(f => f.Length).Returns(0);
-            var command = new UploadFileCommand { File = fileMock.Object };
+            var command = new UploadFileCommand { File = fileMock.Object, UserId = "alice" };
             var result = _validator.TestValidate(command);
             result
                 .ShouldHaveValidationErrorFor(x => x.File)
@@ -46,7 +46,7 @@ public class UploadFileCommandTests
         {
             var fileMock = new Mock<IFormFile>();
             fileMock.Setup(f => f.Length).Returns(1024); // 1KB file
-            var command = new UploadFileCommand { File = fileMock.Object };
+            var command = new UploadFileCommand { File = fileMock.Object, UserId = "alice" };
             var result = _validator.TestValidate(command);
             result.ShouldNotHaveAnyValidationErrors();
         }
@@ -60,7 +60,6 @@ public class UploadFileCommandTests
         private readonly Mock<IHubContext<ProgressHub>> _hubContextMock = new();
         private readonly Mock<IVectorDbRepository> _vectorDbRepositoryMock = new();
         private readonly Mock<ILogger<UploadFileCommandHandler>> _loggerMock = new();
-        private readonly Mock<IMemoryCache> _cacheMock = new();
         private UploadFileCommandHandler Sut => new(_excelServiceMock.Object, _vectorDbRepositoryMock.Object, _loggerMock.Object, _hubWrapperMock.Object);
 
         public UploadFileCommandHandlerTests()
@@ -71,24 +70,24 @@ public class UploadFileCommandTests
         [Fact]
         public async Task Handle_WhenExcelServiceReturnsNull_ShouldReturnNull()
         {
-            var command = new UploadFileCommand { File = Mock.Of<IFormFile>() };
+            var command = new UploadFileCommand { File = Mock.Of<IFormFile>(), UserId = "alice" };
             _excelServiceMock.Setup(x => x.PrepareExcelFileForLLMAsync(It.IsAny<IFormFile>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((SummarizedExcelData)null!);
 
             var result = await Sut.Handle(command, CancellationToken.None);
 
             result.Should().BeNull();
-            _vectorDbRepositoryMock.Verify(x => x.SaveDocumentAsync(It.IsAny<SummarizedExcelData>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()), Times.Never);
+            _vectorDbRepositoryMock.Verify(x => x.SaveDocumentAsync(It.IsAny<SummarizedExcelData>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Fact]
         public async Task Handle_WhenVectorDbRepositoryReturnsNull_ShouldReturnNull()
         {
-            var command = new UploadFileCommand { File = Mock.Of<IFormFile>() };
+            var command = new UploadFileCommand { File = Mock.Of<IFormFile>(), UserId = "alice" };
             var summarizedData = new SummarizedExcelData();
             _excelServiceMock.Setup(x => x.PrepareExcelFileForLLMAsync(It.IsAny<IFormFile>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(summarizedData);
-            _vectorDbRepositoryMock.Setup(x => x.SaveDocumentAsync(It.IsAny<SummarizedExcelData>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
+            _vectorDbRepositoryMock.Setup(x => x.SaveDocumentAsync(It.IsAny<SummarizedExcelData>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string)null!);
 
             var result = await Sut.Handle(command, CancellationToken.None);
@@ -98,12 +97,12 @@ public class UploadFileCommandTests
         [Fact]
         public async Task Handle_WhenSuccessful_ShouldReturnDocumentId()
         {
-            var command = new UploadFileCommand { File = Mock.Of<IFormFile>() };
+            var command = new UploadFileCommand { File = Mock.Of<IFormFile>(), UserId = "alice" };
             var summarizedData = new SummarizedExcelData();
             var expectedDocumentId = "test-document-id";
             _excelServiceMock.Setup(x => x.PrepareExcelFileForLLMAsync(It.IsAny<IFormFile>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(summarizedData);
-            _vectorDbRepositoryMock.Setup(x => x.SaveDocumentAsync(It.IsAny<SummarizedExcelData>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
+            _vectorDbRepositoryMock.Setup(x => x.SaveDocumentAsync(It.IsAny<SummarizedExcelData>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expectedDocumentId);
 
             var result = await Sut.Handle(command, CancellationToken.None);
@@ -118,7 +117,7 @@ public class UploadFileCommandTests
             var progressReported = false;
             var expectedDocumentId = "test-document-id";
             var summarizedData = new SummarizedExcelData();
-            var command = new UploadFileCommand { File = Mock.Of<IFormFile>() };
+            var command = new UploadFileCommand { File = Mock.Of<IFormFile>(), UserId = "alice" };
             _clientProxyMock.Setup(x => x.SendCoreAsync(
                 "ReceiveProgress",
                 It.IsAny<object[]?>()!,
@@ -141,7 +140,7 @@ public class UploadFileCommandTests
 
             _vectorDbRepositoryMock
                 .Setup(x => x.SaveDocumentAsync(
-                    It.IsAny<SummarizedExcelData>(), 
+                    It.IsAny<SummarizedExcelData>(), It.IsAny<string>(), It.IsAny<string>(), 
                     It.IsAny<IProgress<(double, double)>?>(), 
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expectedDocumentId);

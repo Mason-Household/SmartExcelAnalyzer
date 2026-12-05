@@ -15,10 +15,10 @@ public class DatabaseWrapperTests
         var expectedSummary = new ConcurrentDictionary<string, object>();
         expectedSummary["key"] = "value";
         Sut
-            .Setup(db => db.GetSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(db => db.GetSummaryAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(expectedSummary);
 
-        var result = await Sut.Object.GetSummaryAsync("testDocumentId");
+        var result = await Sut.Object.GetSummaryAsync("user-1", "testDocumentId");
 
         result.Should().BeEquivalentTo(expectedSummary);
         result.Should().ContainKey("key").WhoseValue.Should().Be("value");
@@ -30,10 +30,10 @@ public class DatabaseWrapperTests
         var summary = new ConcurrentDictionary<string, object>();
         summary["key"] = "value";
         Sut
-            .Setup(db => db.StoreSummaryAsync(It.IsAny<string>(), It.IsAny<ConcurrentDictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Setup(db => db.StoreSummaryAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ConcurrentDictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(1);
 
-        var result = await Sut.Object.StoreSummaryAsync("testDocumentId", summary);
+        var result = await Sut.Object.StoreSummaryAsync("user-1", "testDocumentId", summary);
 
         result.Should().Be(1);
     }
@@ -44,10 +44,10 @@ public class DatabaseWrapperTests
         var rows = new List<ConcurrentDictionary<string, object>>();
         var expectedDocId = "testDocId";
         Sut
-            .Setup(db => db.StoreVectorsAsync(It.IsAny<IEnumerable<ConcurrentDictionary<string, object>>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(db => db.StoreVectorsAsync(It.IsAny<IEnumerable<ConcurrentDictionary<string, object>>>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(expectedDocId);
 
-        var result = await Sut.Object.StoreVectorsAsync(rows);
+        var result = await Sut.Object.StoreVectorsAsync(rows, "user-1", "doc-1");
 
         result.Should().Be(expectedDocId);
     }
@@ -61,10 +61,10 @@ public class DatabaseWrapperTests
             new() { ["key2"] = "value2" }
         };
         Sut
-            .Setup(db => db.GetRelevantDocumentsAsync(It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(db => db.GetRelevantDocumentsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(expectedDocuments);
 
-        var result = await Sut.Object.GetRelevantDocumentsAsync("testDocumentId", [1.0f, 2.0f], 2);
+        var result = await Sut.Object.GetRelevantDocumentsAsync("user-1", "testDocumentId", [1.0f, 2.0f], 2);
 
         result.Should().NotBeNull();
         result.Should().BeEquivalentTo(expectedDocuments);

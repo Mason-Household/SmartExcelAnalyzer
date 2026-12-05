@@ -59,7 +59,7 @@ public class SubmitQueryTests
         [Fact]
         public void Validate_WhenRelevantRowsCountIsNegative_ShouldHaveValidationError()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1", RelevantRowsCount = -1 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = -1 };
             var result = _validator.TestValidate(query);
             result
                 .ShouldHaveValidationErrorFor(x => x.RelevantRowsCount)
@@ -69,7 +69,7 @@ public class SubmitQueryTests
         [Fact]
         public void Validate_WhenAllFieldsAreValid_ShouldNotHaveValidationError()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1", RelevantRowsCount = 5 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 5 };
             var result = _validator.TestValidate(query);
             result.ShouldNotHaveAnyValidationErrors();
         }
@@ -77,7 +77,7 @@ public class SubmitQueryTests
         [Fact]
         public void Validate_WhenRelevantRowsCountIsNull_ShouldNotHaveValidationError()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1", RelevantRowsCount = null };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = null };
             var result = _validator.TestValidate(query);
             result.ShouldNotHaveAnyValidationErrors();
         }
@@ -90,12 +90,57 @@ public class SubmitQueryTests
         private readonly Mock<IVectorDbRepository> _vectorDbRepositoryMock = new();
         private SubmitQueryHandler Sut => new(_llmRepositoryMock.Object, _loggerMock.Object, _vectorDbRepositoryMock.Object);
 
+        public SubmitQueryHandlerTests()
+        {
+            _vectorDbRepositoryMock
+                .Setup(x => x.DocumentExistsAsync("alice", "doc1", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+        }
+
+        [Fact]
+        public async Task Handle_WhenDocumentBelongsToAnotherUser_ReturnsNullWithoutCallingTheModel()
+        {
+            var query = new SubmitQuery { UserId = "bob", Query = "test", DocumentId = "doc1" };
+
+            var result = await Sut.Handle(query, CancellationToken.None);
+
+            result.Should().BeNull();
+            _llmRepositoryMock.Verify(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            _vectorDbRepositoryMock.Verify(x => x.QueryVectorDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task Handle_WhenUserIdIsMissing_ReturnsNull()
+        {
+            var query = new SubmitQuery { Query = "test", DocumentId = "doc1" };
+
+            (await Sut.Handle(query, CancellationToken.None)).Should().BeNull();
+            _llmRepositoryMock.Verify(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task Handle_PassesTheOwnerToTheModelAndVectorSearch()
+        {
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 3 };
+            _llmRepositoryMock
+                .Setup(x => x.QueryLLM("alice", "doc1", "test", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new QueryAnswer { Answer = "a" });
+            _llmRepositoryMock
+                .Setup(x => x.ComputeEmbedding("test", It.IsAny<CancellationToken>()))
+                .ReturnsAsync([1f]);
+
+            await Sut.Handle(query, CancellationToken.None);
+
+            _llmRepositoryMock.Verify(x => x.QueryLLM("alice", "doc1", "test", It.IsAny<CancellationToken>()), Times.Once);
+            _vectorDbRepositoryMock.Verify(x => x.QueryVectorDataAsync("alice", "doc1", It.IsAny<float[]>(), 3, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Fact]
         public async Task Handle_WhenLLMQueryFails_ShouldReturnNull()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1" };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1" };
             _llmRepositoryMock
-                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryAnswer)null!);
 
             var result = await Sut.Handle(query, CancellationToken.None);
@@ -107,10 +152,10 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_WhenLLMQuerySucceedsWithoutRelevantRows_ShouldReturnAnswer()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1" };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1" };
             var expectedAnswer = new QueryAnswer { Answer = "Test answer" };
             _llmRepositoryMock
-                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expectedAnswer);
 
             var result = await Sut.Handle(query, CancellationToken.None);
@@ -123,15 +168,15 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_WhenVectorDbQueryFails_ShouldReturnNull()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1", RelevantRowsCount = 25 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 25 };
             _llmRepositoryMock
-                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryAnswer)null!);
             _llmRepositoryMock
                 .Setup(x => x.ComputeEmbedding(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync([1.0f, 2.0f, 3.0f]);
             _vectorDbRepositoryMock
-                .Setup(x => x.QueryVectorDataAsync(It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))!
+                .Setup(x => x.QueryVectorDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))!
                 .ReturnsAsync((SummarizedExcelData?)null);
 
             var result = await Sut.Handle(query, CancellationToken.None);
@@ -143,19 +188,19 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_WhenEverythingSucceeds_ShouldReturnCompleteAnswer()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1", RelevantRowsCount = 105 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 105 };
             var expectedAnswer = new QueryAnswer { Answer = "Test answer" };
             var row = new ConcurrentDictionary<string, object>();
             row.TryAdd("col1", "value1");
             var expectedRelevantRows = new ConcurrentBag<ConcurrentDictionary<string, object>> { row };
             _llmRepositoryMock
-                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expectedAnswer);
             _llmRepositoryMock
                 .Setup(x => x.ComputeEmbedding(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync([1.0f, 2.0f, 3.0f]);
             _vectorDbRepositoryMock
-                .Setup(x => x.QueryVectorDataAsync(It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Setup(x => x.QueryVectorDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new SummarizedExcelData { Rows = expectedRelevantRows });
 
             var result = await Sut.Handle(query, CancellationToken.None);

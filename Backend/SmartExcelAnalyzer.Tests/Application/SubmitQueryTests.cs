@@ -121,6 +121,21 @@ public class SubmitQueryTests
             _documentStoreMock.Verify(x => x.GetAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        [Theory]
+        [InlineData("0B6F2C3A-7D0E-4C55-9A2B-2F8D1C4E5A01")]
+        [InlineData("0b6f2c3a7d0e4c559a2b2f8d1c4e5a01")]
+        public async Task Handle_WhenIdIsWrittenDifferently_UsesTheStoredForm(string documentId)
+        {
+            _llmRepositoryMock
+                .Setup(x => x.QueryLLM("alice", Doc1, "test", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new QueryAnswer { Answer = "a" });
+
+            var result = await Sut.Handle(new SubmitQuery { UserId = "alice", Query = "test", DocumentId = documentId }, CancellationToken.None);
+
+            result.Should().NotBeNull();
+            _llmRepositoryMock.Verify(x => x.QueryLLM("alice", Doc1, "test", It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Fact]
         public async Task Handle_WhenUserIdIsMissing_ReturnsNull()
         {

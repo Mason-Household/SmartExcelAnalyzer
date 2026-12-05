@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
 import { Paper, Snackbar, Alert, Box, Button, Typography } from '@mui/material';
 import axios from 'axios';
@@ -74,27 +74,39 @@ function SmartExcelAnalyzerApp() {
   const [selectedDocument, setSelectedDocument] = useState<Document | null>(null);
   const [toastSeverity, setToastSeverity] = useState<'success' | 'error'>('success');
 
+  // The selection as it is now, for async handlers that finish after the user has moved on.
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedDocument?.id ?? null;
+
+  // Every list change (load, upload, delete) bumps this; a list response that
+  // started before a later change is stale and is dropped.
+  const listRevision = useRef(0);
+  const refreshDocuments = useCallback(async () => {
+    const revision = ++listRevision.current;
+    const docs = await listDocuments();
+    if (revision === listRevision.current) setDocuments(docs);
+  }, []);
+
   // The list comes from the server, so it survives a refresh and follows the account.
   const signedInUserId = profile?.sub;
   useEffect(() => {
     if (!signedInUserId) return;
-    let cancelled = false;
-    listDocuments()
-      .then((docs) => { if (!cancelled) setDocuments(docs); })
-      .catch((error) => {
-        console.error('Loading documents failed:', error);
-        if (!cancelled) showToast('Could not load your documents', 'error');
-      });
-    return () => { cancelled = true; };
-  }, [signedInUserId]);
+    refreshDocuments().catch((error) => {
+      console.error('Loading documents failed:', error);
+      showToast('Could not load your documents', 'error');
+    });
+    // Invalidate the load if the user changes before it returns.
+    return () => { listRevision.current++; };
+  }, [signedInUserId, refreshDocuments]);
 
   const handleFileUpload = async (file: File) => {
     try {
       const res = await uploadFile(file);
+      listRevision.current++;
       setDocuments((current) => [{ id: res, name: file.name }, ...current]);
       showToast('File uploaded successfully', 'success');
       // Pick up the stored row count and upload time.
-      listDocuments().then(setDocuments).catch(() => undefined);
+      refreshDocuments().catch(() => undefined);
     } catch (error) {
       console.error('File upload failed:', error);
       showToast('File upload failed', 'error');
@@ -102,8 +114,10 @@ function SmartExcelAnalyzerApp() {
   };
 
   const removeFromList = (documentId: string) => {
+    listRevision.current++;
     setDocuments((current) => current.filter((d) => d.id !== documentId));
-    if (selectedDocument?.id === documentId) {
+    if (selectedIdRef.current === documentId) {
+      selectedIdRef.current = null;
       setSelectedDocument(null);
       setQueryResult(null);
     }
@@ -131,24 +145,23 @@ function SmartExcelAnalyzerApp() {
   };
 
   const handleQuerySubmit = async (question: string) => {
-    if (selectedDocument) {
-      try {
-        const result = await submitQuery(
-          question,
-          selectedDocument.id
-        );
-        setQueryResult({
-          ...result,
-          relevantRows: result.relevantRows || [],
-        });
-      } catch (error) {
-        console.error('Query submission failed:', error);
-        // 404: the document isn't stored under this account (for example, it was
-        // uploaded before per-user storage, or by someone else).
-        const notFound = axios.isAxiosError(error) && error.response?.status === 404;
-        if (notFound) removeFromList(selectedDocument.id);
-        showToast(notFound ? 'That document is not available. Please upload it again.' : 'Query submission failed', 'error');
-      }
+    if (!selectedDocument) return;
+    const documentId = selectedDocument.id;
+    try {
+      const result = await submitQuery(question, documentId);
+      // Don't show an answer under a document the user has since switched away from.
+      if (selectedIdRef.current !== documentId) return;
+      setQueryResult({
+        ...result,
+        relevantRows: result.relevantRows || [],
+      });
+    } catch (error) {
+      console.error('Query submission failed:', error);
+      // 404: the document isn't stored under this account (for example, it was
+      // uploaded before per-user storage, or by someone else).
+      const notFound = axios.isAxiosError(error) && error.response?.status === 404;
+      if (notFound) removeFromList(documentId);
+      showToast(notFound ? 'That document is not available. Please upload it again.' : 'Query submission failed', 'error');
     }
   };
 

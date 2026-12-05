@@ -96,6 +96,8 @@ public class SubmitQueryHandler(
             _logger.LogWarning(LogDocumentNotFound, request.DocumentId);
             return null;
         }
+        // Qdrant stores the canonical form; "ABC..." or an id without hyphens would match nothing.
+        request.DocumentId = documentId.ToString();
 
         var result = await QueryLLMAsync(request, cancellationToken);
 

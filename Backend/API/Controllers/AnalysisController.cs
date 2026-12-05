@@ -73,29 +73,27 @@ public class AnalysisController(
     ) 
     {
         if (CurrentUserId is not { } userId) return Unauthorized();
-        return Ok(
-            new
-            {
-                Filename = fileToUpload.FileName,
-                DocumentId = await _mediator.Send(new UploadFileCommand
-                {
-                    File = fileToUpload,
-                    UserId = userId,
-                    Progress = new Progress<(
-                        double ParseProgress,
-                        double SaveProgress
-                    )>(
-                        async progressTuple =>
-                            await _hubContext.SendProgress(
-                                userId,
-                                progressTuple.ParseProgress,
-                                progressTuple.SaveProgress,
-                                cancellationToken
-                            )
+        var documentId = await _mediator.Send(new UploadFileCommand
+        {
+            File = fileToUpload,
+            UserId = userId,
+            Progress = new Progress<(
+                double ParseProgress,
+                double SaveProgress
+            )>(
+                async progressTuple =>
+                    await _hubContext.SendProgress(
+                        userId,
+                        progressTuple.ParseProgress,
+                        progressTuple.SaveProgress,
+                        cancellationToken
                     )
-                }, cancellationToken)
-            }
-        );
+            )
+        }, cancellationToken);
+        // Nothing was kept (the rows or the ownership record couldn't be saved), so say so.
+        if (string.IsNullOrEmpty(documentId))
+            return Problem(detail: "The file could not be saved. Please try again.", statusCode: StatusCodes.Status500InternalServerError);
+        return Ok(new { Filename = fileToUpload.FileName, DocumentId = documentId });
     }
 
     /// <summary>The signed-in user's documents, newest first.</summary>

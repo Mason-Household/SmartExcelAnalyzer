@@ -63,6 +63,19 @@ public class AnalysisControllerTests
     }
 
     [Fact]
+    public async Task UploadFile_WhenNothingWasSaved_ReturnsAnError()
+    {
+        var file = new FormFile(new MemoryStream(Encoding.UTF8.GetBytes("test file")), 0, 0, "file", "test.txt");
+        _mediatorMock
+            .Setup(m => m.Send(It.IsAny<UploadFileCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string?)null);
+
+        var result = await Sut.UploadFile(file);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+    }
+
+    [Fact]
     public async Task UploadFile_PassesSignedInUserToUploadCommand()
     {
         var file = new FormFile(new MemoryStream(Encoding.UTF8.GetBytes("test file")), 0, 0, "file", "test.txt");

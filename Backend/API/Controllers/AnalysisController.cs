@@ -6,6 +6,7 @@ using Application.Queries;
 using Application.Commands;
 using Domain.Persistence.DTOs;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace API.Controllers;
@@ -17,6 +18,7 @@ namespace API.Controllers;
 /// endpoints: /query, /upload
 /// </summary>
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class AnalysisController(
     IMediator _mediator, 
@@ -24,6 +26,9 @@ public class AnalysisController(
     IMemoryCache _cache
 ) : ControllerBase
 {
+    /// <summary>The signed-in user's id, taken from the verified token, never from the request body.</summary>
+    private string? CurrentUserId => UserIdentity.GetUserId(HttpContext?.User);
+
     /// <summary>
     /// Submits a query to the LLM and returns the answer.
     /// Computes the embedding of the query with the LLM and compares it to the embeddings of the rows in the database.
@@ -61,6 +66,7 @@ public class AnalysisController(
         CancellationToken cancellationToken = default
     ) 
     {
+        if (CurrentUserId is not { } userId) return Unauthorized();
         var uploadId = fileToUpload.FileName + DateTime.UtcNow.ToString()[8..];
         _cache.Set(fileToUpload.FileName, uploadId);
         return Ok(
@@ -70,12 +76,14 @@ public class AnalysisController(
                 DocumentId = await _mediator.Send(new UploadFileCommand
                 {
                     File = fileToUpload,
+                    UserId = userId,
                     Progress = new Progress<(
                         double ParseProgress,
                         double SaveProgress
                     )>(
                         async progressTuple =>
                             await _hubContext.SendProgress(
+                                userId,
                                 progressTuple.ParseProgress,
                                 progressTuple.SaveProgress,
                                 cancellationToken
@@ -112,15 +120,18 @@ public class AnalysisController(
         CancellationToken cancellationToken = default
     )
     {
+        if (CurrentUserId is not { } userId) return Unauthorized();
         var uploadCommand = new UploadFileCommand
         {
             File = file,
+            UserId = userId,
             Progress = new Progress<(
                 double ParseProgress,
                 double SaveProgress
             )>(
                 async progressTuple =>
                     await _hubContext.SendProgress(
+                        userId,
                         progressTuple.ParseProgress,
                         progressTuple.SaveProgress,
                         cancellationToken
@@ -133,7 +144,7 @@ public class AnalysisController(
 
         await _mediator.Send(uploadCommand, cancellationToken);
         double progress = (double)(chunkIndex + 1) / totalChunks * 100;
-        await _hubContext.SendProgress(progress, totalChunks, cancellationToken);
+        await _hubContext.SendProgress(userId, progress, totalChunks, cancellationToken);
 
         return Ok(new UploadResponse
         {
@@ -152,8 +163,9 @@ public class AnalysisController(
     [ProducesResponseType(typeof(FinalizeUploadResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> FinalizeUpload([FromBody] FinalizeUploadRequest request, CancellationToken cancellationToken = default)
     {
+        if (CurrentUserId is not { } userId) return Unauthorized();
         var fileName = _cache.Get<string>(request.UploadId);
-        await _hubContext.SendProgress(100, 100, cancellationToken);
+        await _hubContext.SendProgress(userId, 100, 100, cancellationToken);
         _cache.Remove(request.UploadId);
         if (fileName is not null && fileName is { Length: > 0 }) _cache.Remove(fileName);
         return Ok(new FinalizeUploadResponse

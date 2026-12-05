@@ -151,5 +151,25 @@ public class UploadFileCommandTests
             result.Should().Be(expectedDocumentId);
             progressReported.Should().BeTrue();
         }
+    
+        [Fact]
+        public async Task Handle_SendsProgressOnlyToTheUploadingUser()
+        {
+            var reported = new TaskCompletionSource<string>();
+            var command = new UploadFileCommand { File = Mock.Of<IFormFile>(), UserId = "alice" };
+            _hubWrapperMock
+                .Setup(h => h.SendProgress(It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<CancellationToken>()))
+                .Callback<string, double, double, CancellationToken>((userId, _, _, _) => reported.TrySetResult(userId))
+                .Returns(Task.CompletedTask);
+            _excelServiceMock
+                .Setup(x => x.PrepareExcelFileForLLMAsync(It.IsAny<IFormFile>(), It.IsAny<IProgress<(double, double)>?>(), It.IsAny<CancellationToken>()))
+                .Callback<IFormFile, IProgress<(double, double)>?, CancellationToken>((_, progress, _) => progress?.Report((0.5, 0)))
+                .ReturnsAsync((SummarizedExcelData)null!);
+
+            await Sut.Handle(command, CancellationToken.None);
+
+            // System.Progress<T> reports on the thread pool, so wait for the callback.
+            (await reported.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be("alice");
+        }
     }
 }

@@ -16,6 +16,10 @@ using Grpc.Net.Client;
 using Qdrant.Client.Grpc;
 using System.Net;
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 
 namespace API.Extensions;
 
@@ -30,6 +34,7 @@ public static class ProgramExtensions
         .ConfigureDatabase()
         .ConfigureServices()
         .ConfigureApiAccess()
+        .ConfigureAuthentication()
         .ConfigureHttpClient()
         .ConfigureLLMService()
         .Build()
@@ -111,6 +116,77 @@ public static class ProgramExtensions
             .GetSection(ConfigurationConstants.CorsAllowedOriginsSection)
             .Get<string[]>();
         return configured is { Length: > 0 } ? configured : ConfigurationConstants.DefaultAllowedOrigins;
+    }
+
+    /// <summary>
+    /// Every endpoint requires a valid sign-in token unless it opts out with AllowAnonymous.
+    /// Tokens are verified against the configured OpenID Connect issuer (Cognito or the local mock).
+    /// </summary>
+    public static WebApplicationBuilder ConfigureAuthentication(this WebApplicationBuilder builder)
+    {
+        var authOptions = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
+        if (string.IsNullOrWhiteSpace(authOptions.Authority) || string.IsNullOrWhiteSpace(authOptions.ClientId))
+            throw new InvalidOperationException(ConfigurationConstants.ValidationMessages.AuthValidation);
+
+        builder.Services
+            .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+            .AddJwtBearer(options => ConfigureJwtBearer(options, authOptions));
+        builder.Services.AddAuthorization(options =>
+        {
+            options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+        });
+        builder.Services.AddSingleton<IUserIdProvider, SubjectUserIdProvider>();
+        return builder;
+    }
+
+    public static void ConfigureJwtBearer(JwtBearerOptions options, AuthOptions authOptions)
+    {
+        options.Authority = authOptions.Authority;
+        if (!string.IsNullOrWhiteSpace(authOptions.MetadataAddress))
+            options.MetadataAddress = authOptions.MetadataAddress;
+        var metadataUrl = options.MetadataAddress ?? options.Authority;
+        options.RequireHttpsMetadata = metadataUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = authOptions.Authority.TrimEnd('/'),
+            // Cognito access tokens carry no "aud"; the client is checked in OnTokenValidated instead.
+            ValidateAudience = false,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            NameClaimType = UserIdentity.SubjectClaim,
+        };
+        options.Events = new JwtBearerEvents
+        {
+            // Browsers can't set headers on WebSocket requests, so SignalR sends the token in the query string.
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments(ConfigurationConstants.ProgressHubEndpoint))
+                    context.Token = accessToken;
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = context =>
+            {
+                if (!IsTokenForClient(context.Principal, authOptions.ClientId))
+                    context.Fail("Token was not issued to this app's client.");
+                else if (UserIdentity.GetUserId(context.Principal) is null)
+                    context.Fail("Token has no subject.");
+                return Task.CompletedTask;
+            },
+        };
+    }
+
+    public static bool IsTokenForClient(System.Security.Claims.ClaimsPrincipal? principal, string clientId)
+    {
+        if (principal is null) return false;
+        if (principal.FindFirst("token_use")?.Value is { } tokenUse && tokenUse != "access") return false;
+        return principal.FindFirst("client_id")?.Value == clientId
+            || principal.FindFirst("azp")?.Value == clientId
+            || principal.FindAll("aud").Any(c => c.Value == clientId);
     }
 
     public static WebApplicationBuilder ConfigureDatabase(this WebApplicationBuilder builder)
@@ -204,6 +280,18 @@ public static class ProgramExtensions
                     Description = ConfigurationConstants.SwaggerConfig.Description,
                 });
             c.OperationFilter<SwaggerFileOperationFilter>();
+            var bearerScheme = new OpenApiSecurityScheme
+            {
+                Name = "Authorization",
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                In = ParameterLocation.Header,
+                Description = "Paste the signed-in user's access token.",
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" },
+            };
+            c.AddSecurityDefinition("Bearer", bearerScheme);
+            c.AddSecurityRequirement(new OpenApiSecurityRequirement { [bearerScheme] = Array.Empty<string>() });
         });
         return builder;
     }
@@ -274,6 +362,8 @@ public static class ProgramExtensions
 
         // Then routing
         app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
         app.UseMiddleware<ExceptionMiddleware>();
         // Configure WebSockets with proper options
         var webSocketOptions = new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) };
@@ -309,7 +399,7 @@ public static class ProgramExtensions
         
         // Map controllers and health checks
         app.MapControllers();
-        app.MapHealthChecks(ConfigurationConstants.HealthCheckEndpoint);
+        app.MapHealthChecks(ConfigurationConstants.HealthCheckEndpoint).AllowAnonymous();
         
         // Map hub endpoint - make sure this comes after all other middleware
         app.MapHub<ProgressHub>("/progressHub");
@@ -345,6 +435,7 @@ public static class ProgramExtensions
         public static class ValidationMessages
         {
             public const string QdrantPortValidation = "Qdrant Port must be set.";
+            public const string AuthValidation = "Sign-in is not configured. Set Auth__Authority and Auth__ClientId (see README: Sign-in).";
             public const string QdrantApiKeyValidation = "Qdrant API Key must be set.";
             public const string LLMServiceUrlValidation = "LLM_SERVICE_URL must be set.";
             public const string QdrantHostValidation = "Qdrant Host String must be set.";

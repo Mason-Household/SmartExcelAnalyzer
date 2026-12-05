@@ -42,10 +42,11 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.9"
+          # The runner image has no 3.9; the code under test doesn't depend on it.
+          python-version: "3.12"
 
       - name: LLM service isolation tests
         working-directory: ./LLM
         run: |
-          pip install "qdrant-client==1.12.1" "pandas==1.5.3" "numpy==1.23.0" requests pytest
+          pip install "qdrant-client==1.12.1" pandas requests pytest
           python -m pytest -p no:cacheprovider test_isolation.py test_answering.py

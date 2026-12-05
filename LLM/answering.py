@@ -69,8 +69,13 @@ def answer_with_ollama(prompt: str, post: Callable = requests.post) -> str:
 def rows_for_question(
     all_rows: Optional[List[dict]],
     retrieved_rows: List[dict],
+    fits: Callable[[List[dict]], bool],
 ) -> List[dict]:
-    """Prefer the whole sheet when it is small enough to send."""
-    if all_rows is not None and 0 < len(all_rows) <= WHOLE_SHEET_MAX_ROWS:
+    """Prefer the whole sheet when it is small enough and fits the prompt whole.
+
+    A sheet that would be cut short could drop the very rows that matched the
+    question, so in that case only the matched or retrieved rows are sent.
+    """
+    if all_rows and len(all_rows) <= WHOLE_SHEET_MAX_ROWS and fits(all_rows):
         return all_rows
     return retrieved_rows

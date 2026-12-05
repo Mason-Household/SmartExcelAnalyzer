@@ -53,9 +53,17 @@ def test_sends_chat_request_and_strips_thinking(monkeypatch):
     assert body["messages"][1]["content"].startswith("Question:")
 
 
-def test_small_sheets_are_sent_whole(monkeypatch):
+def test_small_sheets_are_sent_whole_when_they_fit(monkeypatch):
     answering = load(monkeypatch, WHOLE_SHEET_MAX_ROWS="3")
     retrieved = [{"a": 1}]
-    assert answering.rows_for_question([{"a": 1}, {"a": 2}], retrieved) == [{"a": 1}, {"a": 2}]
-    assert answering.rows_for_question([{"a": i} for i in range(4)], retrieved) == retrieved
-    assert answering.rows_for_question(None, retrieved) == retrieved
+    always = lambda rows: True
+    assert answering.rows_for_question([{"a": 1}, {"a": 2}], retrieved, always) == [{"a": 1}, {"a": 2}]
+    assert answering.rows_for_question([{"a": i} for i in range(4)], retrieved, always) == retrieved
+    assert answering.rows_for_question(None, retrieved, always) == retrieved
+
+
+def test_sheet_that_does_not_fit_falls_back_to_matched_rows(monkeypatch):
+    answering = load(monkeypatch, WHOLE_SHEET_MAX_ROWS="300")
+    matched = [{"name": "Zed"}]
+    sheet = [{"name": f"Person {i}"} for i in range(50)] + matched
+    assert answering.rows_for_question(sheet, matched, lambda rows: False) == matched

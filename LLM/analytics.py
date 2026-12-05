@@ -40,6 +40,10 @@ class AnalyticResult:
 # --------------------------------------------------------------------------
 # Loading
 # --------------------------------------------------------------------------
+# Sheets up to this many rows keep their original values for the answer model.
+RAW_ROWS_LIMIT = 1000
+
+
 def load_column_order(client, summary_collection: str, document_id: str) -> List[str]:
     """Sheet column order, which the row payloads themselves do not preserve."""
     try:
@@ -127,11 +131,22 @@ def load_document_dataframe(
             ordered = [c for c in order if c in frame.columns]
             frame = frame[ordered + [c for c in frame.columns if c not in ordered]]
 
+    # Keep the stored values as they were for small sheets, because
+    # _coerce_numeric turns stray text in numeric columns (e.g. "TBD") into
+    # NaN and drops leading zeroes. The answer model should see the originals.
+    if records and len(records) <= RAW_ROWS_LIMIT:
+        frame.attrs["raw_rows"] = records
+
     if len(_DF_CACHE) >= _CACHE_LIMIT:
         _DF_CACHE.pop(next(iter(_DF_CACHE)))
     _DF_CACHE[document_id] = frame
     logger.info("Loaded %d rows for document %s", len(frame), document_id)
     return frame
+
+
+def raw_rows(frame: pd.DataFrame) -> Optional[List[Dict[str, Any]]]:
+    """Original row values for sheets small enough to keep them, else None."""
+    return frame.attrs.get("raw_rows")
 
 
 def invalidate_cache(document_id: Optional[str] = None) -> None:

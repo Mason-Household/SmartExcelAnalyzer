@@ -1,5 +1,6 @@
 import os
 import json
+import asyncio
 import torch
 import logging
 import requests
@@ -25,6 +26,7 @@ from answering import (
 )
 from analytics import (
     answer_with_pandas,
+    raw_rows,
     find_matching_rows,
     load_document_dataframe,
     rows_payload,
@@ -221,18 +223,23 @@ async def process_query(query: Query) -> QueryResponse:
             )
 
         if ollama_enabled():
+            columns = list(frame.columns)
+            budget = prompt_token_budget()
             prompt_rows = rows_for_question(
-                json.loads(frame.to_json(orient="records", date_format="iso")),
+                raw_rows(frame),
                 relevant_rows,
+                fits=lambda rows: approximate_tokens(build_prompt(query.question, rows, columns)) <= budget,
             )
             prompt = build_prompt(
                 query.question,
                 prompt_rows,
-                list(frame.columns),
+                columns,
                 count_tokens=approximate_tokens,
-                max_tokens=prompt_token_budget(),
+                max_tokens=budget,
             )
-            result = answer_with_ollama(prompt)
+            # requests is blocking; run it off the event loop so /health and
+            # upload embedding calls keep being served while the model works.
+            result = await asyncio.to_thread(answer_with_ollama, prompt)
         else:
             prompt = build_prompt(
                 query.question,

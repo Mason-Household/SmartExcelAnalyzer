@@ -1,6 +1,6 @@
 import React from "react";
 import { IconButton, List, ListItem, ListItemButton, ListItemText, Typography } from "@mui/material";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import { DocumentListProps } from "./DocumentListProps";
 
 const DocumentList: React.FC<DocumentListProps> = ({

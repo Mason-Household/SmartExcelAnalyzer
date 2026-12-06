@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
 import { Paper, Snackbar, Alert, Box, Button, Typography } from '@mui/material';
 import axios from 'axios';
@@ -13,43 +13,6 @@ import { Document } from './interfaces/Document.tsx';
 import ThemeSwitch from './components/ThemeSwitch/ThemeSwitch.tsx';
 import { ThemeMode, ThemeModeEnum } from './components/ThemeSwitch/ThemeMode.tsx';
 import { SubmitQueryResult } from './components/QueryResult/QueryResultProps.tsx';
-
-const originalTheme = createTheme({
-  palette: {
-    mode: ThemeModeEnum.LIGHT,
-    primary: {
-      main: '#1976d2',
-    },
-    secondary: {
-      main: '#dc004e',
-    },
-    background: {
-      default: '#f0f4f8',
-    },
-    text: {
-      primary: '#000000',
-      secondary: '#6c6c6c',
-    },
-  },
-}, {
-  palette: {
-    mode: ThemeModeEnum.DARK,
-    primary: {
-      main: '#bb86fc',
-    },
-    secondary: {
-      main: '#03dac6',
-    },
-    background: {
-      default: '#121212',
-      paper: '#1e1e1e',
-    },
-    text: {
-      primary: '#ffffff',
-      secondary: '#b0b0b0',
-    },
-  },
-});
 
 function SmartExcelAnalyzerApp() {
   const auth = useAuth();
@@ -66,7 +29,6 @@ function SmartExcelAnalyzerApp() {
     }
   };
 
-  const [theme, setTheme] = useState(originalTheme);
   const [toastOpen, setToastOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -74,9 +36,17 @@ function SmartExcelAnalyzerApp() {
   const [selectedDocument, setSelectedDocument] = useState<Document | null>(null);
   const [toastSeverity, setToastSeverity] = useState<'success' | 'error'>('success');
 
+  const showToast = (message: string, severity: 'success' | 'error') => {
+    setToastMessage(message);
+    setToastSeverity(severity);
+    setToastOpen(true);
+  };
+
   // The selection as it is now, for async handlers that finish after the user has moved on.
   const selectedIdRef = useRef<string | null>(null);
-  selectedIdRef.current = selectedDocument?.id ?? null;
+  useEffect(() => {
+    selectedIdRef.current = selectedDocument?.id ?? null;
+  }, [selectedDocument]);
 
   // Every list change (load, upload, delete) bumps this; a list response that
   // started before a later change is stale and is dropped.
@@ -165,27 +135,14 @@ function SmartExcelAnalyzerApp() {
     }
   };
 
-  const showToast = (message: string, severity: 'success' | 'error') => {
-    setToastMessage(message);
-
-    setToastSeverity(severity);
-    setToastOpen(true);
-  };
-
-  const handleToastClose = (_event?: React.SyntheticEvent | Event, reason?: string) => {
+  const handleToastClose = (_event?: React.SyntheticEvent | Event | null, reason?: string) => {
     if (reason === 'clickaway') return;
     setToastOpen(false);
   };
 
   const [themeMode, setThemeMode] = useState<ThemeMode>({ mode: ThemeModeEnum.DARK });
 
-  useEffect(() => {
-    setTheme(createTheme({
-      palette: {
-        mode: themeMode.mode,
-      },
-    }));
-  }, [themeMode]);
+  const theme = useMemo(() => createTheme({ palette: { mode: themeMode.mode } }), [themeMode]);
 
   return (
     <ThemeProvider theme={theme}>

@@ -24,4 +24,4 @@ def test_query_requires_an_owner():
 def test_responses_build_without_an_owner():
     # Every QueryResponse(...) in main.py is built like this.
     response = QueryResponse(answer="a", question="q", document_id="doc", relevantRows=[], columns=["A"])
-    assert "user_id" not in response.dict()
+    assert "user_id" not in response.model_dump()

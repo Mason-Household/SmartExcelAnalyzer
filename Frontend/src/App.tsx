@@ -1,23 +1,46 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
-import { Paper, Snackbar, Alert, Box, Button, Typography } from '@mui/material';
-import axios from 'axios';
-import { useAuth } from 'react-oidc-context';
-import { buildLogoutUrl } from './auth/authConfig';
-import { deleteDocument, listDocuments, submitQuery, uploadFile } from './services/analysisApi.ts';
-import DocumentList from './components/DocumentList/DocumentList';
-import FileUpload from './components/FileUpload/FileUpload';
-import QueryForm from './components/QueryForm/QueryForm';
-import QueryResult from './components/QueryResult/QueryResult.tsx';
-import { Document } from './interfaces/Document.tsx';
-import ThemeSwitch from './components/ThemeSwitch/ThemeSwitch.tsx';
-import { ThemeMode, ThemeModeEnum } from './components/ThemeSwitch/ThemeMode.tsx';
-import { SubmitQueryResult } from './components/QueryResult/QueryResultProps.tsx';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ThemeProvider,
+  createTheme,
+  CssBaseline,
+  CircularProgress,
+} from "@mui/material";
+import { Paper, Snackbar, Alert, Box, Button, Typography } from "@mui/material";
+import axios from "axios";
+import { useAuth } from "react-oidc-context";
+import { buildLogoutUrl } from "./auth/authConfig";
+import {
+  deleteDocument,
+  listDocuments,
+  submitQuery,
+  uploadFile,
+} from "./services/analysisApi.ts";
+import DocumentList from "./components/DocumentList/DocumentList";
+import FileUpload from "./components/FileUpload/FileUpload";
+import QueryForm from "./components/QueryForm/QueryForm";
+import QueryResult from "./components/QueryResult/QueryResult.tsx";
+import { Document } from "./interfaces/Document.tsx";
+import ThemeSwitch from "./components/ThemeSwitch/ThemeSwitch.tsx";
+import {
+  ThemeMode,
+  ThemeModeEnum,
+} from "./components/ThemeSwitch/ThemeMode.tsx";
+import { SubmitQueryResult } from "./components/QueryResult/QueryResultProps.tsx";
 
 function SmartExcelAnalyzerApp() {
   const auth = useAuth();
   const profile = auth.user?.profile;
-  const signedInAs = profile?.email ?? profile?.preferred_username ?? profile?.name ?? profile?.sub;
+  const signedInAs =
+    profile?.email ??
+    profile?.preferred_username ??
+    profile?.name ??
+    profile?.sub;
 
   const handleSignOut = async () => {
     const cognitoLogoutUrl = buildLogoutUrl();
@@ -30,13 +53,20 @@ function SmartExcelAnalyzerApp() {
   };
 
   const [toastOpen, setToastOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
+  const [isQuerying, setIsQuerying] = useState(false);
+  const [toastMessage, setToastMessage] = useState("");
   const [documents, setDocuments] = useState<Document[]>([]);
-  const [queryResult, setQueryResult] = useState<SubmitQueryResult | null>(null);
-  const [selectedDocument, setSelectedDocument] = useState<Document | null>(null);
-  const [toastSeverity, setToastSeverity] = useState<'success' | 'error'>('success');
+  const [queryResult, setQueryResult] = useState<SubmitQueryResult | null>(
+    null,
+  );
+  const [selectedDocument, setSelectedDocument] = useState<Document | null>(
+    null,
+  );
+  const [toastSeverity, setToastSeverity] = useState<"success" | "error">(
+    "success",
+  );
 
-  const showToast = (message: string, severity: 'success' | 'error') => {
+  const showToast = (message: string, severity: "success" | "error") => {
     setToastMessage(message);
     setToastSeverity(severity);
     setToastOpen(true);
@@ -62,11 +92,13 @@ function SmartExcelAnalyzerApp() {
   useEffect(() => {
     if (!signedInUserId) return;
     refreshDocuments().catch((error) => {
-      console.error('Loading documents failed:', error);
-      showToast('Could not load your documents', 'error');
+      console.error("Loading documents failed:", error);
+      showToast("Could not load your documents", "error");
     });
     // Invalidate the load if the user changes before it returns.
-    return () => { listRevision.current++; };
+    return () => {
+      listRevision.current++;
+    };
   }, [signedInUserId, refreshDocuments]);
 
   const handleFileUpload = async (file: File) => {
@@ -74,12 +106,12 @@ function SmartExcelAnalyzerApp() {
       const res = await uploadFile(file);
       listRevision.current++;
       setDocuments((current) => [{ id: res, name: file.name }, ...current]);
-      showToast('File uploaded successfully', 'success');
+      showToast("File uploaded successfully", "success");
       // Pick up the stored row count and upload time.
       refreshDocuments().catch(() => undefined);
     } catch (error) {
-      console.error('File upload failed:', error);
-      showToast('File upload failed', 'error');
+      console.error("File upload failed:", error);
+      showToast("File upload failed", "error");
     }
   };
 
@@ -94,18 +126,23 @@ function SmartExcelAnalyzerApp() {
   };
 
   const handleDocumentDelete = async (document: Document) => {
-    if (!window.confirm(`Delete "${document.name}"? This removes it from your account.`)) return;
+    if (
+      !window.confirm(
+        `Delete "${document.name}"? This removes it from your account.`,
+      )
+    )
+      return;
     try {
       await deleteDocument(document.id);
       removeFromList(document.id);
-      showToast('Document deleted', 'success');
+      showToast("Document deleted", "success");
     } catch (error) {
       if (axios.isAxiosError(error) && error.response?.status === 404) {
         removeFromList(document.id);
         return;
       }
-      console.error('Delete failed:', error);
-      showToast('Could not delete the document', 'error');
+      console.error("Delete failed:", error);
+      showToast("Could not delete the document", "error");
     }
   };
 
@@ -118,6 +155,7 @@ function SmartExcelAnalyzerApp() {
     if (!selectedDocument) return;
     const documentId = selectedDocument.id;
     try {
+      setIsQuerying(true);
       const result = await submitQuery(question, documentId);
       // Don't show an answer under a document the user has since switched away from.
       if (selectedIdRef.current !== documentId) return;
@@ -126,54 +164,70 @@ function SmartExcelAnalyzerApp() {
         relevantRows: result.relevantRows || [],
       });
     } catch (error) {
-      console.error('Query submission failed:', error);
+      console.error("Query submission failed:", error);
       // 404: the document isn't stored under this account (for example, it was
       // uploaded before per-user storage, or by someone else).
-      const notFound = axios.isAxiosError(error) && error.response?.status === 404;
+      const notFound =
+        axios.isAxiosError(error) && error.response?.status === 404;
       if (notFound) removeFromList(documentId);
-      showToast(notFound ? 'That document is not available. Please upload it again.' : 'Query submission failed', 'error');
+      showToast(
+        notFound
+          ? "That document is not available. Please upload it again."
+          : "Query submission failed",
+        "error",
+      );
+    } finally {
+      setIsQuerying(false);
     }
   };
 
-  const handleToastClose = (_event?: React.SyntheticEvent | Event | null, reason?: string) => {
-    if (reason === 'clickaway') return;
+  const handleToastClose = (
+    _event?: React.SyntheticEvent | Event | null,
+    reason?: string,
+  ) => {
+    if (reason === "clickaway") return;
     setToastOpen(false);
   };
 
-  const [themeMode, setThemeMode] = useState<ThemeMode>({ mode: ThemeModeEnum.DARK });
+  const [themeMode, setThemeMode] = useState<ThemeMode>({
+    mode: ThemeModeEnum.DARK,
+  });
 
-  const theme = useMemo(() => createTheme({ palette: { mode: themeMode.mode } }), [themeMode]);
+  const theme = useMemo(
+    () => createTheme({ palette: { mode: themeMode.mode } }),
+    [themeMode],
+  );
 
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Box
         sx={{
-          minHeight: '100vh',
-          width: '100vw',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          bgcolor: 'background.default',
+          minHeight: "100vh",
+          width: "100vw",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          bgcolor: "background.default",
         }}
       >
         <Box
           sx={{
-            width: '100%',
-            maxWidth: '600px',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
+            width: "100%",
+            maxWidth: "600px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
             gap: 3,
             p: 3,
           }}
         >
           <Box
             sx={{
-              width: '100%',
-              display: 'flex',
-              justifyContent: 'flex-end',
-              alignItems: 'center',
+              width: "100%",
+              display: "flex",
+              justifyContent: "flex-end",
+              alignItems: "center",
               gap: 2,
             }}
           >
@@ -182,7 +236,11 @@ function SmartExcelAnalyzerApp() {
                 Signed in as {signedInAs}
               </Typography>
             )}
-            <Button size="small" variant="outlined" onClick={() => void handleSignOut()}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => void handleSignOut()}
+            >
               Sign out
             </Button>
           </Box>
@@ -190,17 +248,17 @@ function SmartExcelAnalyzerApp() {
             elevation={3}
             sx={{
               p: 3,
-              width: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
+              width: "100%",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
             }}
           >
             <FileUpload onFileUpload={handleFileUpload} />
-            <Box 
-              sx={{ 
-                mt: 2, 
-                width: '100%' 
+            <Box
+              sx={{
+                mt: 2,
+                width: "100%",
               }}
             >
               <DocumentList
@@ -210,40 +268,38 @@ function SmartExcelAnalyzerApp() {
                 onDeleteDocument={handleDocumentDelete}
               />
             </Box>
-            <Box 
-              sx={{ 
-                mt: 2, 
-                width: '100%',
-                display: 'flex',
-                justifyContent: 'space-between',
+            <Box
+              sx={{
+                mt: 2,
+                width: "100%",
+                display: "flex",
+                justifyContent: "space-between",
               }}
             >
               <QueryForm
                 onQuerySubmit={handleQuerySubmit}
                 isDocumentSelected={!!selectedDocument}
               />
-              <ThemeSwitch 
-                themeMode={themeMode} 
-                setThemeMode={setThemeMode} 
-              />
+              <ThemeSwitch themeMode={themeMode} setThemeMode={setThemeMode} />
             </Box>
           </Paper>
+          {isQuerying && <CircularProgress />}
           {queryResult && (
-            <Paper elevation={3} sx={{ p: 3, width: '100%'}}>
+            <Paper elevation={3} sx={{ p: 3, width: "100%" }}>
               <QueryResult result={queryResult} />
             </Paper>
           )}
         </Box>
       </Box>
-      <Snackbar 
-        open={toastOpen} 
-        autoHideDuration={6000} 
+      <Snackbar
+        open={toastOpen}
+        autoHideDuration={6000}
         onClose={handleToastClose}
       >
-        <Alert 
-          onClose={handleToastClose} 
-          severity={toastSeverity} 
-          sx={{ width: '100%' }}
+        <Alert
+          onClose={handleToastClose}
+          severity={toastSeverity}
+          sx={{ width: "100%" }}
         >
           {toastMessage}
         </Alert>

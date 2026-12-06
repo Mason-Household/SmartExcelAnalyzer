@@ -34,3 +34,34 @@ export const submitQuery = async (
   }, { timeout: 300000 });
   return response.data;
 };
+
+interface DocumentSummaryResponse {
+  id: string;
+  fileName: string;
+  rowCount: number;
+  createdAt: string;
+}
+
+/** One of the user's documents, in the shape the document list shows. */
+export interface StoredDocument {
+  id: string;
+  name: string;
+  rowCount: number;
+  createdAt: string;
+}
+
+/** The signed-in user's documents, newest first. */
+export const listDocuments = async (): Promise<StoredDocument[]> => {
+  const response = await axiosInstance.get<DocumentSummaryResponse[]>('/analysis/documents');
+  return response.data.map((d) => ({
+    id: d.id,
+    name: d.fileName,
+    rowCount: d.rowCount,
+    createdAt: d.createdAt,
+  }));
+};
+
+/** Deletes one of the signed-in user's documents, rows and all. */
+export const deleteDocument = async (documentId: string): Promise<void> => {
+  await axiosInstance.delete(`/analysis/documents/${encodeURIComponent(documentId)}`);
+};

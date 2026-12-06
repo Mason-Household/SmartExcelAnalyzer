@@ -16,6 +16,8 @@ x-backend-env: &backend-env
   DatabaseOptions__DatabaseName: smartexcel
   DatabaseOptions__CollectionName: documents
   DatabaseOptions__CollectionNameTwo: summaries
+  # Who owns each document (Postgres). The backend creates the table on startup.
+  ConnectionStrings__Documents: Host=postgres;Port=5432;Database=smartexcel;Username=smartexcel;Password=local-dev-password
   LLMServiceOptions__LLM_SERVICE_URL: http://llm-service:8000
   LLMServiceOptions__LLM_SERVICE_URLS__0: http://llm-service:8000
   QDRANT_API_KEY: local-1234567890abcdef
@@ -79,6 +81,26 @@ services:
       - "127.0.0.1:6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
+    networks:
+      - smart-excel-network
+
+  # Records who owns each document, so a user's list survives a refresh.
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: smartexcel
+      POSTGRES_PASSWORD: local-dev-password
+      POSTGRES_DB: smartexcel
+    # Not published: the backend reaches it over the Docker network. To reach it
+    # from this machine (tests, backend outside Docker), add docker-compose.postgres-port.yml.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartexcel -d smartexcel"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks:
       - smart-excel-network
 
@@ -151,6 +173,8 @@ services:
     depends_on:
       qdrant:
         condition: service_started
+      postgres:
+        condition: service_healthy
       mock-oauth2:
         condition: service_started
       # Wait until the AI service has finished loading its models, so uploads don't fail.
@@ -196,3 +220,4 @@ volumes:
   model_cache:
   ollama_models:
   qdrant_data:
+  postgres_data:

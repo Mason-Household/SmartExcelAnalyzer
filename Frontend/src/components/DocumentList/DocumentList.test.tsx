@@ -23,4 +23,29 @@ describe('DocumentList', () => {
     fireEvent.click(screen.getByText(/Document 1/i));
     expect(onSelectDocumentMock).toHaveBeenCalledWith(mockDocuments[0]);
   });
+
+  it('shows a hint when there are no documents', () => {
+    render(<DocumentList documents={[]} selectedDocument={null} onSelectDocument={jest.fn()} />);
+    expect(screen.getByText(/No documents yet/i)).toBeTruthy();
+  });
+
+  it('shows the row count when known', () => {
+    render(<DocumentList documents={[{ id: '3', name: 'Sales', rowCount: 42 }]} selectedDocument={null} onSelectDocument={jest.fn()} />);
+    expect(screen.getByText('42 rows')).toBeTruthy();
+  });
+
+  it('calls onDeleteDocument, not onSelectDocument, when delete is clicked', () => {
+    const onSelect = jest.fn();
+    const onDelete = jest.fn();
+    render(<DocumentList documents={mockDocuments} selectedDocument={null} onSelectDocument={onSelect} onDeleteDocument={onDelete} />);
+
+    fireEvent.click(screen.getByLabelText('Delete Document 2'));
+    expect(onDelete).toHaveBeenCalledWith(mockDocuments[1]);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('has no delete buttons without onDeleteDocument', () => {
+    render(<DocumentList documents={mockDocuments} selectedDocument={null} onSelectDocument={jest.fn()} />);
+    expect(screen.queryByLabelText(/Delete/)).toBeNull();
+  });
 });

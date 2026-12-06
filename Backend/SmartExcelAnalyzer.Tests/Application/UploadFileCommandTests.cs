@@ -60,7 +60,8 @@ public class UploadFileCommandTests
         private readonly Mock<IHubContext<ProgressHub>> _hubContextMock = new();
         private readonly Mock<IVectorDbRepository> _vectorDbRepositoryMock = new();
         private readonly Mock<ILogger<UploadFileCommandHandler>> _loggerMock = new();
-        private UploadFileCommandHandler Sut => new(_excelServiceMock.Object, _vectorDbRepositoryMock.Object, _loggerMock.Object, _hubWrapperMock.Object);
+        private readonly Mock<IDocumentStore> _documentStoreMock = new();
+        private UploadFileCommandHandler Sut => new(_excelServiceMock.Object, _vectorDbRepositoryMock.Object, _loggerMock.Object, _hubWrapperMock.Object, _documentStoreMock.Object);
 
         public UploadFileCommandHandlerTests()
         {

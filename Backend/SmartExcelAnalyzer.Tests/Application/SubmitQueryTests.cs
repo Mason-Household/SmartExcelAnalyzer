@@ -1,6 +1,7 @@
 using Moq;
 using FluentAssertions;
 using Application.Queries;
+using Domain.Persistence;
 using Domain.Persistence.DTOs;
 using Persistence.Repositories;
 using FluentValidation.TestHelper;
@@ -88,19 +89,21 @@ public class SubmitQueryTests
         private readonly Mock<ILLMRepository> _llmRepositoryMock = new();
         private readonly Mock<ILogger<SubmitQueryHandler>> _loggerMock = new();
         private readonly Mock<IVectorDbRepository> _vectorDbRepositoryMock = new();
-        private SubmitQueryHandler Sut => new(_llmRepositoryMock.Object, _loggerMock.Object, _vectorDbRepositoryMock.Object);
+        private readonly Mock<IDocumentStore> _documentStoreMock = new();
+        private const string Doc1 = "0b6f2c3a-7d0e-4c55-9a2b-2f8d1c4e5a01";
+        private SubmitQueryHandler Sut => new(_llmRepositoryMock.Object, _loggerMock.Object, _vectorDbRepositoryMock.Object, _documentStoreMock.Object);
 
         public SubmitQueryHandlerTests()
         {
-            _vectorDbRepositoryMock
-                .Setup(x => x.DocumentExistsAsync("alice", "doc1", It.IsAny<CancellationToken>()))
-                .ReturnsAsync(true);
+            _documentStoreMock
+                .Setup(x => x.GetAsync("alice", Guid.Parse(Doc1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new OwnedDocument { Id = Guid.Parse(Doc1), UserId = "alice", FileName = "f.xlsx" });
         }
 
         [Fact]
         public async Task Handle_WhenDocumentBelongsToAnotherUser_ReturnsNullWithoutCallingTheModel()
         {
-            var query = new SubmitQuery { UserId = "bob", Query = "test", DocumentId = "doc1" };
+            var query = new SubmitQuery { UserId = "bob", Query = "test", DocumentId = Doc1 };
 
             var result = await Sut.Handle(query, CancellationToken.None);
 
@@ -110,9 +113,33 @@ public class SubmitQueryTests
         }
 
         [Fact]
+        public async Task Handle_WhenDocumentIdIsNotAnId_ReturnsNull()
+        {
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "../../etc" };
+
+            (await Sut.Handle(query, CancellationToken.None)).Should().BeNull();
+            _documentStoreMock.Verify(x => x.GetAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Theory]
+        [InlineData("0B6F2C3A-7D0E-4C55-9A2B-2F8D1C4E5A01")]
+        [InlineData("0b6f2c3a7d0e4c559a2b2f8d1c4e5a01")]
+        public async Task Handle_WhenIdIsWrittenDifferently_UsesTheStoredForm(string documentId)
+        {
+            _llmRepositoryMock
+                .Setup(x => x.QueryLLM("alice", Doc1, "test", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new QueryAnswer { Answer = "a" });
+
+            var result = await Sut.Handle(new SubmitQuery { UserId = "alice", Query = "test", DocumentId = documentId }, CancellationToken.None);
+
+            result.Should().NotBeNull();
+            _llmRepositoryMock.Verify(x => x.QueryLLM("alice", Doc1, "test", It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Fact]
         public async Task Handle_WhenUserIdIsMissing_ReturnsNull()
         {
-            var query = new SubmitQuery { Query = "test", DocumentId = "doc1" };
+            var query = new SubmitQuery { Query = "test", DocumentId = Doc1 };
 
             (await Sut.Handle(query, CancellationToken.None)).Should().BeNull();
             _llmRepositoryMock.Verify(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -121,9 +148,9 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_PassesTheOwnerToTheModelAndVectorSearch()
         {
-            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 3 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = Doc1, RelevantRowsCount = 3 };
             _llmRepositoryMock
-                .Setup(x => x.QueryLLM("alice", "doc1", "test", It.IsAny<CancellationToken>()))
+                .Setup(x => x.QueryLLM("alice", Doc1, "test", It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new QueryAnswer { Answer = "a" });
             _llmRepositoryMock
                 .Setup(x => x.ComputeEmbedding("test", It.IsAny<CancellationToken>()))
@@ -131,14 +158,14 @@ public class SubmitQueryTests
 
             await Sut.Handle(query, CancellationToken.None);
 
-            _llmRepositoryMock.Verify(x => x.QueryLLM("alice", "doc1", "test", It.IsAny<CancellationToken>()), Times.Once);
-            _vectorDbRepositoryMock.Verify(x => x.QueryVectorDataAsync("alice", "doc1", It.IsAny<float[]>(), 3, It.IsAny<CancellationToken>()), Times.Once);
+            _llmRepositoryMock.Verify(x => x.QueryLLM("alice", Doc1, "test", It.IsAny<CancellationToken>()), Times.Once);
+            _vectorDbRepositoryMock.Verify(x => x.QueryVectorDataAsync("alice", Doc1, It.IsAny<float[]>(), 3, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]
         public async Task Handle_WhenLLMQueryFails_ShouldReturnNull()
         {
-            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1" };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = Doc1 };
             _llmRepositoryMock
                 .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryAnswer)null!);
@@ -152,7 +179,7 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_WhenLLMQuerySucceedsWithoutRelevantRows_ShouldReturnAnswer()
         {
-            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1" };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = Doc1 };
             var expectedAnswer = new QueryAnswer { Answer = "Test answer" };
             _llmRepositoryMock
                 .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -168,7 +195,7 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_WhenVectorDbQueryFails_ShouldReturnNull()
         {
-            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 25 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = Doc1, RelevantRowsCount = 25 };
             _llmRepositoryMock
                 .Setup(x => x.QueryLLM(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryAnswer)null!);
@@ -188,7 +215,7 @@ public class SubmitQueryTests
         [Fact]
         public async Task Handle_WhenEverythingSucceeds_ShouldReturnCompleteAnswer()
         {
-            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = "doc1", RelevantRowsCount = 105 };
+            var query = new SubmitQuery { UserId = "alice", Query = "test", DocumentId = Doc1, RelevantRowsCount = 105 };
             var expectedAnswer = new QueryAnswer { Answer = "Test answer" };
             var row = new ConcurrentDictionary<string, object>();
             row.TryAdd("col1", "value1");

@@ -20,6 +20,13 @@ public interface IVectorDbRepository
         CancellationToken cancellationToken = default
     );
 
+    /// <summary>Removes every row and summary this user stored under this document id.</summary>
+    Task DeleteDocumentAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    );
+
     /// <summary>True only when this user owns rows stored under this document id.</summary>
     Task<bool> DocumentExistsAsync(
         string userId,
@@ -198,6 +205,13 @@ public class VectorRepository(
         CancellationToken cancellationToken = default
     ) =>
         _database.DocumentExistsAsync(userId, documentId, cancellationToken);
+
+    public Task DeleteDocumentAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    ) =>
+        _database.DeleteDocumentAsync(userId, documentId, cancellationToken);
     #endregion
 
     #region Private Data Processing Methods

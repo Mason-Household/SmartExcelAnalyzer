@@ -55,7 +55,8 @@ public class SubmitQueryValidator : AbstractValidator<SubmitQuery>
 public class SubmitQueryHandler(
     ILLMRepository _llmRepository,
     ILogger<SubmitQueryHandler> _logger,
-    IVectorDbRepository _vectorDbRepository
+    IVectorDbRepository _vectorDbRepository,
+    IDocumentStore _documentStore
 ) : IRequestHandler<SubmitQuery, QueryAnswer?>
 {
     #region Log Message Constants
@@ -89,11 +90,14 @@ public class SubmitQueryHandler(
         // Ownership is checked before any search or model call: a document id
         // that belongs to someone else looks exactly like one that doesn't exist.
         if (string.IsNullOrWhiteSpace(request.UserId) ||
-            !await _vectorDbRepository.DocumentExistsAsync(request.UserId, request.DocumentId, cancellationToken))
+            !Guid.TryParse(request.DocumentId, out var documentId) ||
+            await _documentStore.GetAsync(request.UserId, documentId, cancellationToken) is null)
         {
             _logger.LogWarning(LogDocumentNotFound, request.DocumentId);
             return null;
         }
+        // Qdrant stores the canonical form; "ABC..." or an id without hyphens would match nothing.
+        request.DocumentId = documentId.ToString();
 
         var result = await QueryLLMAsync(request, cancellationToken);
 

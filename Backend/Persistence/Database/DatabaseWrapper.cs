@@ -36,6 +36,13 @@ public interface IDatabaseWrapper
         CancellationToken cancellationToken = default
     );
 
+    /// <summary>Removes every row and summary this user stored under this document id.</summary>
+    Task DeleteDocumentAsync(
+        string userId,
+        string documentId,
+        CancellationToken cancellationToken = default
+    );
+
     Task<IEnumerable<ConcurrentDictionary<string, object>>> GetRelevantDocumentsAsync(
         string userId,
         string documentId, 

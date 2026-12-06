@@ -47,14 +47,17 @@ public class UploadFileCommandValidator : AbstractValidator<UploadFileCommand>
 /// <param name="vectorDbRepository">Repository for vector database operations</param>
 /// <param name="logger">Logger for operation tracking</param>
 /// <param name="hubContext">SignalR hub context for reporting progress to the client on parsing and saving</param>
+/// <param name="documentStore">Postgres record of who owns each document</param>
 public class UploadFileCommandHandler(
     IExcelFileService _excelService,
     IVectorDbRepository _vectorDbRepository,
     ILogger<UploadFileCommandHandler> _logger,
-    IProgressHubWrapper _hubContext
+    IProgressHubWrapper _hubContext,
+    IDocumentStore _documentStore
 ) : IRequestHandler<UploadFileCommand, string?>
 {
     #region Log Message Constants
+    private const string LogFailedRecordingOwner = "Failed to record the owner of {Filename}; removed its stored rows.";
     private const string LogTimeSaveTaken = "Time taken to save document: {Time}ms";
     private const string LogTimeParseTaken = "Time taken to prepare excel file: {Time}ms";
     private const string LogPreparingExcelFile = "Preparing excel file {FileName} for LLM.";
@@ -144,21 +147,37 @@ public class UploadFileCommandHandler(
         var stopwatch = Now;
         // Ids are random and made here, never taken from the client, so they
         // can't be guessed and two uploads of the same file never collide.
+        var newDocumentId = Guid.NewGuid();
         var documentId = await _vectorDbRepository.SaveDocumentAsync(
             data, 
             userId,
-            NewDocumentId(),
+            newDocumentId.ToString(),
             progress, 
             cancellationToken
         );           
         stopwatch.Stop();
         _logger.LogTrace(LogTimeSaveTaken, stopwatch.ElapsedMilliseconds);
 
-        if (documentId is null)
+        if (string.IsNullOrEmpty(documentId))
+        {
             _logger.LogInformation(LogFailedSavingVectorDb, fileName);
-        else
-            _logger.LogInformation(LogSavedDocumentSuccess, fileName, documentId);
+            return null;
+        }
 
+        try
+        {
+            // The ownership record is what makes the rows reachable; without it
+            // every question about this document returns not found.
+            await _documentStore.AddAsync(userId, newDocumentId, fileName, data.Rows?.Count ?? 0, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, LogFailedRecordingOwner, fileName);
+            await _vectorDbRepository.DeleteDocumentAsync(userId, documentId, CancellationToken.None);
+            return null;
+        }
+
+        _logger.LogInformation(LogSavedDocumentSuccess, fileName, documentId);
         return documentId;
     }
 

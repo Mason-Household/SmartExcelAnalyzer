@@ -2,7 +2,8 @@ name: Cross-user isolation tests
 
 # Proves that one user can never read another user's rows: user A stores a
 # sheet with a unique marker, user B asks with A's document id, and nothing
-# comes back. Runs the backend and LLM-service read paths against a real Qdrant.
+# comes back. Runs the backend and LLM-service read paths against a real Qdrant,
+# and the document ownership store against a real Postgres.
 on:
   push:
     branches: [ main ]
@@ -23,11 +24,25 @@ jobs:
         ports:
           - 6333:6333
           - 6334:6334
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-isolation-password
+          POSTGRES_DB: smartexcel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d smartexcel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       QDRANT_TEST_HOST: localhost
       QDRANT_TEST_API_KEY: ci-isolation-key
       QDRANT_URL: http://localhost:6333
       QDRANT_API_KEY: ci-isolation-key
+      POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=smartexcel;Username=ci;Password=ci-isolation-password
     steps:
       - uses: actions/checkout@v4
 
@@ -42,7 +57,7 @@ jobs:
 
       - name: Backend isolation tests
         working-directory: ./Backend
-        run: dotnet test SmartExcelAnalyzer.Tests --filter "Category=Isolation|FullyQualifiedName~QdrantOwnershipTests|FullyQualifiedName~SubmitQueryTests|FullyQualifiedName~AnalysisControllerTests"
+        run: dotnet test SmartExcelAnalyzer.Tests --filter "Category=Isolation|FullyQualifiedName~QdrantOwnershipTests|FullyQualifiedName~SubmitQueryTests|FullyQualifiedName~AnalysisControllerTests|FullyQualifiedName~DocumentStoreTests|FullyQualifiedName~DocumentHandlersTests"
 
       - uses: actions/setup-python@v5
         with:

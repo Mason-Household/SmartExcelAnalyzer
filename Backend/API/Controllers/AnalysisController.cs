@@ -14,7 +14,7 @@ namespace API.Controllers;
 /// AnalysisController handles the API requests for the LLM and the vector database.
 /// dependencies: IMediator, IProgressHubWrapper
 /// routes: api/analysis
-/// endpoints: /query, /upload
+/// endpoints: /query, /upload, /documents (list), /documents/{id} (delete)
 /// Every endpoint acts as the signed-in user only; user ids never come from the request.
 /// </summary>
 [ApiController]
@@ -73,28 +73,52 @@ public class AnalysisController(
     ) 
     {
         if (CurrentUserId is not { } userId) return Unauthorized();
-        return Ok(
-            new
-            {
-                Filename = fileToUpload.FileName,
-                DocumentId = await _mediator.Send(new UploadFileCommand
-                {
-                    File = fileToUpload,
-                    UserId = userId,
-                    Progress = new Progress<(
-                        double ParseProgress,
-                        double SaveProgress
-                    )>(
-                        async progressTuple =>
-                            await _hubContext.SendProgress(
-                                userId,
-                                progressTuple.ParseProgress,
-                                progressTuple.SaveProgress,
-                                cancellationToken
-                            )
+        var documentId = await _mediator.Send(new UploadFileCommand
+        {
+            File = fileToUpload,
+            UserId = userId,
+            Progress = new Progress<(
+                double ParseProgress,
+                double SaveProgress
+            )>(
+                async progressTuple =>
+                    await _hubContext.SendProgress(
+                        userId,
+                        progressTuple.ParseProgress,
+                        progressTuple.SaveProgress,
+                        cancellationToken
                     )
-                }, cancellationToken)
-            }
-        );
+            )
+        }, cancellationToken);
+        // Nothing was kept (the rows or the ownership record couldn't be saved), so say so.
+        if (string.IsNullOrEmpty(documentId))
+            return Problem(detail: "The file could not be saved. Please try again.", statusCode: StatusCodes.Status500InternalServerError);
+        return Ok(new { Filename = fileToUpload.FileName, DocumentId = documentId });
+    }
+
+    /// <summary>The signed-in user's documents, newest first.</summary>
+    [HttpGet("documents")]
+    [CommonResponseTypesAttribute]
+    [ProducesResponseType(typeof(IReadOnlyList<DocumentSummary>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListDocuments(CancellationToken cancellationToken = default)
+    {
+        if (CurrentUserId is not { } userId) return Unauthorized();
+        return Ok(await _mediator.Send(new ListDocuments(userId), cancellationToken));
+    }
+
+    /// <summary>
+    /// Deletes one of the signed-in user's documents and every stored row of it.
+    /// Another user's document returns 404, the same as a missing one.
+    /// </summary>
+    [HttpDelete("documents/{documentId:guid}")]
+    [CommonResponseTypesAttribute]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteDocument(Guid documentId, CancellationToken cancellationToken = default)
+    {
+        if (CurrentUserId is not { } userId) return Unauthorized();
+        return await _mediator.Send(new DeleteDocument(userId, documentId), cancellationToken)
+            ? NoContent()
+            : NotFound("Document not found.");
     }
 }

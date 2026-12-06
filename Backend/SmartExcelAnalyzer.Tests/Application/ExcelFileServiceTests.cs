@@ -19,7 +19,7 @@ public class ExcelFileServiceTests
     public ExcelFileServiceTests()
     {
         _mockFile.Setup(f => f.FileName).Returns("test.xlsx");
-        ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+        ExcelPackage.License.SetNonCommercialPersonal("SmartExcelAnalyzer tests");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 

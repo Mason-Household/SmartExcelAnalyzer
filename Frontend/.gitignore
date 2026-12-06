@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Emitted by `tsc -b`; vite-env.d.ts is hand-written.
+src/**/*.d.ts
+!src/vite-env.d.ts

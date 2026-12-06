@@ -1,0 +1,8 @@
+# Publishes Postgres on this machine only, for the Postgres tests or a backend
+# run outside Docker. Not part of the default start because port 5432 is often
+# taken or reserved on Windows. Pick another port with POSTGRES_PORT, e.g. 15432.
+#   docker compose -f docker-compose.yml -f docker-compose.postgres-port.yml up -d qdrant postgres
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

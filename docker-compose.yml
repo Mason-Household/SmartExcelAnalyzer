@@ -92,9 +92,8 @@ services:
       POSTGRES_USER: smartexcel
       POSTGRES_PASSWORD: local-dev-password
       POSTGRES_DB: smartexcel
-    # Reachable from this machine only, for the Postgres tests (see README).
-    ports:
-      - "127.0.0.1:5432:5432"
+    # Not published: the backend reaches it over the Docker network. To reach it
+    # from this machine (tests, backend outside Docker), add docker-compose.postgres-port.yml.
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

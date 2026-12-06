@@ -331,7 +331,7 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
   dotnet restore
   ```
 
-  Running the backend outside Docker also needs Qdrant and Postgres: `docker compose up -d qdrant postgres`. The defaults in `appsettings.json` point at both on `localhost`.
+  Running the backend outside Docker also needs Qdrant and Postgres on this machine: `docker compose -f docker-compose.yml -f docker-compose.postgres-port.yml up -d qdrant postgres`. The defaults in `appsettings.json` point at both on `localhost`. If port 5432 is taken or reserved (common on Windows), set `POSTGRES_PORT=15432` first and set `ConnectionStrings__Documents` to use `Port=15432`.
 
 ## Frontend Setup
 
@@ -495,14 +495,14 @@ Documents uploaded before this change have no owner record, so they don't appear
 **Proving it.** The *Cross-user isolation tests* workflow runs on every PR against a real Qdrant and a real Postgres. User A uploads a sheet with a unique marker; user B, holding A's document id, can't ask about it, see it in a list, or delete it, through the backend or the LLM service. To run them locally:
 
 ```bash
-docker compose up -d qdrant postgres
+docker compose -f docker-compose.yml -f docker-compose.postgres-port.yml up -d qdrant postgres
 cd Backend && QDRANT_TEST_HOST=localhost QDRANT_TEST_API_KEY=local-1234567890abcdef \
   POSTGRES_TEST_CONNECTION="Host=localhost;Database=smartexcel;Username=smartexcel;Password=local-dev-password" \
   dotnet test --filter "Category=Isolation|FullyQualifiedName~DocumentStoreTests"
 cd LLM && QDRANT_URL=http://localhost:6333 QDRANT_API_KEY=local-1234567890abcdef python -m pytest test_isolation.py
 ```
 
-Compose publishes Qdrant (ports 6333 and 6334) and Postgres (port 5432) on `localhost` only. Qdrant requires its API key on every request; the local Postgres password is `local-dev-password`, for local use only. The backend reads the Postgres connection from `ConnectionStrings__Documents`.
+Compose publishes Qdrant (ports 6333 and 6334) on `localhost` only. Postgres isn't published unless you add `docker-compose.postgres-port.yml`, which publishes it on `localhost:${POSTGRES_PORT:-5432}`; on Windows, if you see `bind: An attempt was made to access a socket in a way forbidden`, port 5432 is reserved or in use, so set `POSTGRES_PORT=15432` (PowerShell: `$env:POSTGRES_PORT=15432`) and use `Port=15432` in `POSTGRES_TEST_CONNECTION`. Qdrant requires its API key on every request; the local Postgres password is `local-dev-password`, for local use only. The backend reads the Postgres connection from `ConnectionStrings__Documents`.
 
 ### Using a real Cognito user pool
 

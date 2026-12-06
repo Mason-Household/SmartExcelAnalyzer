@@ -283,7 +283,7 @@ function SmartExcelAnalyzerApp() {
               <ThemeSwitch themeMode={themeMode} setThemeMode={setThemeMode} />
             </Box>
           </Paper>
-          {isQuerying && <CircularProgress />}
+          {isQuerying && <CircularProgress aria-label="Submitting query" />}
           {queryResult && (
             <Paper elevation={3} sx={{ p: 3, width: "100%" }}>
               <QueryResult result={queryResult} />

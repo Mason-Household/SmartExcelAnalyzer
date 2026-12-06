@@ -9,7 +9,7 @@ public static class TestWorkbook
     /// <summary>An .xlsx with a Name and Amount column and one row per name.</summary>
     public static IFormFile WithNames(string fileName, params string[] names)
     {
-        ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+        ExcelPackage.License.SetNonCommercialPersonal("SmartExcelAnalyzer tests");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var package = new ExcelPackage();
         var sheet = package.Workbook.Worksheets.Add("Sheet1");

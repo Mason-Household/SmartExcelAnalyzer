@@ -84,13 +84,14 @@ def test_other_user_cannot_read_rows_even_with_the_document_id(qdrant):
     assert analytics.load_column_order(client, summaries, "bob", alice_doc) == []
 
     # ...and so does vector search, whatever the query.
-    hits = client.search(documents, query_vector=[1.0, 0.0, 0.0, 1.0],
-                         query_filter=owner_filter("bob", alice_doc), limit=50)
+    # (the same call main.py's /query makes)
+    hits = client.query_points(documents, query=[1.0, 0.0, 0.0, 1.0],
+                               query_filter=owner_filter("bob", alice_doc), limit=50).points
     assert hits == []
 
     # Bob's own search over his own document never includes Alice's rows.
-    hits = client.search(documents, query_vector=[1.0, 0.0, 0.0, 1.0],
-                         query_filter=owner_filter("bob", bob_doc), limit=50)
+    hits = client.query_points(documents, query=[1.0, 0.0, 0.0, 1.0],
+                               query_filter=owner_filter("bob", bob_doc), limit=50).points
     assert hits and all(MARKER not in h.payload["content"] for h in hits)
 
 

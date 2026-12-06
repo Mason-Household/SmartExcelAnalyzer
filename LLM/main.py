@@ -8,11 +8,10 @@ from enum import Enum
 from typing import Callable, List, Optional
 from pydantic import BaseModel
 from schemas import Query, QueryResponse
-from transformers import pipeline
 from qdrant_client import QdrantClient
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
-from transformers import AutoTokenizer, AutoModel
+from transformers import AutoTokenizer, AutoModel, AutoModelForSeq2SeqLM
 from urllib3.exceptions import InsecureRequestWarning
 from prometheus_fastapi_instrumentator import Instrumentator
 
@@ -82,7 +81,26 @@ logger = logging.getLogger(__name__)
 tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
 embedding_model = AutoModel.from_pretrained(EMBEDDING_MODEL)
 # With ANSWER_MODEL set, answers come from Ollama and flan-t5 is never downloaded.
-model = None if ollama_enabled() else pipeline("text2text-generation", model=TEXT_GENERATION_MODEL)
+class Seq2SeqAnswerer:
+    """The local fallback answer model (flan-t5 and similar).
+
+    transformers 5 removed the text2text-generation pipeline, so this loads the
+    model directly; it is called the same way the pipeline was.
+    """
+
+    def __init__(self, model_name: str):
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+        self.model.eval()
+
+    def __call__(self, prompt: str, max_new_tokens: int = 200, do_sample: bool = False, truncation: bool = True):
+        inputs = self.tokenizer(prompt, return_tensors="pt", truncation=truncation)
+        with torch.no_grad():
+            output = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=do_sample)
+        return [{"generated_text": self.tokenizer.decode(output[0], skip_special_tokens=True)}]
+
+
+model = None if ollama_enabled() else Seq2SeqAnswerer(TEXT_GENERATION_MODEL)
 logging.getLogger(__name__).info(
     "Answering with %s", f"Ollama model {ANSWER_MODEL}" if ollama_enabled() else TEXT_GENERATION_MODEL
 )
@@ -184,12 +202,12 @@ async def process_query(query: Query) -> QueryResponse:
             inputs = tokenizer(query.question, return_tensors="pt", truncation=True, padding=True)
             with torch.no_grad():
                 question_embedding = embedding_model(**inputs).last_hidden_state.mean(dim=1).numpy().tolist()[0]
-            search_result = qdrant_client.search(
+            search_result = qdrant_client.query_points(
                 collection_name=DOCUMENT_COLLECTION,
-                query_vector=question_embedding,
+                query=question_embedding,
                 query_filter=owner_filter(query.user_id, query.document_id),
                 limit=10
-            )
+            ).points
             relevant_rows = [json.loads(hit.payload["content"]) for hit in search_result]
             logger.info(f"Retrieved {len(relevant_rows)} rows for {query.document_id}")
 

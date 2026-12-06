@@ -338,7 +338,7 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 - ### FE-Setup-🖥️-Windows-PowerShell
 
   ```powershell
-  # Install Node.js from https://nodejs.org/
+  # Install Node.js 24 (22.18+ works) from https://nodejs.org/
   cd Frontend
   npm install
   npm run dev
@@ -347,8 +347,8 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 - ### FE-Setup-🍎-macOS
 
   ```bash
-  # Install Node.js
-  brew install node
+  # Install Node.js 24 (22.18+ works)
+  brew install node@24
 
   cd Frontend
   npm install
@@ -358,8 +358,8 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 - ### FE-Setup-🐧-Linux
 
   ```bash
-  # Install Node.js (Ubuntu/Debian)
-  curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
+  # Install Node.js 24 (Ubuntu/Debian; 22.18+ works)
+  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
   sudo apt-get install -y nodejs
 
   cd Frontend
@@ -372,7 +372,7 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 - ### LLM-Setup-🖥️-Windows-PowerShell
 
   ```powershell
-  # Install Python 3.9+ from https://www.python.org/downloads/
+  # Install Python 3.12 (3.11+ works) from https://www.python.org/downloads/
   cd LLM
   python -m venv venv
   .\venv\Scripts\Activate.ps1
@@ -382,11 +382,11 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 - ### LLM-Setup-🍎-macOS
 
   ```bash
-  # Install Python 3.9+
-  brew install python@3.9
+  # Install Python 3.12 (3.11+ works)
+  brew install python@3.12
 
   cd LLM
-  python3 -m venv venv
+  python3.12 -m venv venv
   source venv/bin/activate
   pip install -r requirements.txt
   ```
@@ -394,12 +394,12 @@ Every `/api` endpoint requires a sign-in token: send `Authorization: Bearer <acc
 - ### LLM-Setup-🐧-Linux
 
   ```bash
-  # Install Python 3.9+ (Ubuntu/Debian)
+  # Install Python 3.12 (Ubuntu/Debian; 3.11+ works)
   sudo apt-get update
-  sudo apt-get install -y python3.9 python3.9-venv python3-pip
+  sudo apt-get install -y python3.12 python3.12-venv python3-pip
 
   cd LLM
-  python3 -m venv venv
+  python3.12 -m venv venv
   source venv/bin/activate
   pip install -r requirements.txt
   ```

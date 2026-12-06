@@ -1,14 +1,16 @@
 """Request and response bodies for the LLM service's /query endpoint."""
-from typing import List
+from typing import Annotated, List
 
-from pydantic import BaseModel, constr
+from pydantic import BaseModel, StringConstraints
+
+RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Query(BaseModel):
     # The owner, from the backend's verified sign-in token. Every Qdrant read
     # is filtered by it (see tenancy.py), so it is required.
-    user_id: constr(strip_whitespace=True, min_length=1)
-    document_id: constr(strip_whitespace=True, min_length=1)
+    user_id: RequiredText
+    document_id: RequiredText
     question: str
 
 

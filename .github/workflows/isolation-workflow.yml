@@ -44,7 +44,7 @@ jobs:
       QDRANT_API_KEY: ci-isolation-key
       POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=smartexcel;Username=ci;Password=ci-isolation-password
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Wait for Qdrant
         run: |
@@ -67,5 +67,5 @@ jobs:
       - name: LLM service isolation tests
         working-directory: ./LLM
         run: |
-          pip install "qdrant-client==1.12.1" "pydantic>=1.10.13,<2" pandas requests pytest
+          pip install "qdrant-client==1.20.0" "pydantic==2.14.4" "pandas==3.1.2" requests pytest
           python -m pytest -p no:cacheprovider test_isolation.py test_answering.py test_schemas.py

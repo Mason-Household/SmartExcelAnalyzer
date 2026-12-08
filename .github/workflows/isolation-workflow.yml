@@ -51,7 +51,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf -H "api-key: $QDRANT_API_KEY" http://localhost:6333/readyz && exit 0; sleep 2; done
           echo "Qdrant did not become ready" && exit 1
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
 

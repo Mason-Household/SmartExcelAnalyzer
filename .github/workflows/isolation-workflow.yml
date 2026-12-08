@@ -59,7 +59,7 @@ jobs:
         working-directory: ./Backend
         run: dotnet test SmartExcelAnalyzer.Tests --filter "Category=Isolation|FullyQualifiedName~QdrantOwnershipTests|FullyQualifiedName~SubmitQueryTests|FullyQualifiedName~AnalysisControllerTests|FullyQualifiedName~DocumentStoreTests|FullyQualifiedName~DocumentHandlersTests"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           # The runner image has no 3.9; the code under test doesn't depend on it.
           python-version: "3.12"

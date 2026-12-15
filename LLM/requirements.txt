@@ -8,4 +8,4 @@ requests==2.34.2
 pydantic==2.14.4
 fastapi==0.165.2
 uvicorn==0.32.0
-prometheus-fastapi-instrumentator==8.1.0
+prometheus-fastapi-instrumentator==8.1.1
